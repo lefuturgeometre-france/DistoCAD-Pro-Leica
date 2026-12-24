@@ -224,7 +224,7 @@ abstract class DistoHardwareService extends ChangeNotifier {
   Future<void> startContinuousMeasurement();
   Future<void> stopContinuousMeasurement();
   Future<void> clearDevice();
-  Future<void> startP2PMode() async {}
+  Future<void> startP2PMode({bool force = false}) async {}
   Future<void> startSmartRoomMode() async {}
   Future<void> startBaseMode() async {}
   Future<void> refreshTilt() async {}

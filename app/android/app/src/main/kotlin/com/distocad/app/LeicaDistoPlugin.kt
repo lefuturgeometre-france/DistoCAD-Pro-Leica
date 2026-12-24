@@ -86,6 +86,7 @@ class LeicaDistoPlugin(
     private val cccdQueue = ArrayDeque<BluetoothGattCharacteristic>()
     private var cccdWriting = false
     private var servicesDiscoveredStarted = false
+    private var ftaProbePending = false
     private var lastImuBasicMeasMs = 0L
 
     private fun emitBleDbg(msg: String) {
@@ -375,10 +376,10 @@ class LeicaDistoPlugin(
         data: ByteArray
     ): Boolean {
         val writeType =
-            if ((ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0) {
-                BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-            } else {
+            if ((ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE) != 0) {
                 BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+            } else {
+                BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
             }
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             gatt.writeCharacteristic(ch, data, writeType) == BluetoothStatusCodes.SUCCESS
@@ -400,7 +401,10 @@ class LeicaDistoPlugin(
     private fun writeDistocom(command: String): Boolean {
         val gatt = bluetoothGatt ?: return false
         val ch = distocomRxChar ?: return false
-        return writeCharacteristicBytes(gatt, ch, command.toByteArray(Charsets.UTF_8))
+        val ok = writeCharacteristicBytes(gatt, ch, command.toByteArray(Charsets.UTF_8))
+        val clean = command.trimEnd('\r', '\n')
+        emitBleDbg("DISTOCOM [$clean] -> $ok")
+        return ok
     }
 
     private fun triggerMeasurement(): Boolean {
@@ -577,16 +581,17 @@ class LeicaDistoPlugin(
                 cccdWriting = false
             }
 
-            // All CCCDs subscribed: query firmware & battery
+            // All CCCDs subscribed: query FTA (DST 360) first, then battery
             if (distocomRxChar != null) {
+                ftaProbePending = true
                 mainHandler.postDelayed({
                     writeDistocom("getSoftwareVersion fta\r\n")
-                }, 400L)
+                }, 300L)
             }
             val batSvc = gatt.getService(BATTERY_SERVICE_UUID)
             val batChar = batSvc?.getCharacteristic(BATTERY_CHAR_UUID)
             if (batChar != null) {
-                mainHandler.postDelayed({ gatt.readCharacteristic(batChar) }, 700L)
+                mainHandler.postDelayed({ gatt.readCharacteristic(batChar) }, 1200L)
             }
         }
 
@@ -636,13 +641,41 @@ class LeicaDistoPlugin(
         ) {
             when (characteristic.uuid) {
                 DISTOCOM_TX_UUID, DISTOCOM_EV_UUID -> {
-                    val txt = String(bytes, Charsets.UTF_8)
+                    val txt = String(bytes, Charsets.UTF_8).trim()
+                    val src = if (characteristic.uuid == DISTOCOM_TX_UUID) "DISTOCOM_TX" else "DISTOCOM_EV"
+                    emitBleDbg("$src: $txt")
+                    if (characteristic.uuid == DISTOCOM_TX_UUID && ftaProbePending) {
+                        ftaProbePending = false
+                        val isErr = txt.isEmpty() || txt.contains("@E") || txt.contains("Err")
+                        val hasDigit = txt.any { it.isDigit() }
+                        if (!isErr && hasDigit) {
+                            dst360Attached = true
+                            emitBleDbg("DST 360 détecté (FTA=$txt) -> activation Mode P2P (raiseEvent 100)")
+                            emitTelemetry()
+                            mainHandler.postDelayed({
+                                writeDistocom("raiseEvent 100\r\n")
+                            }, 150L)
+                        } else {
+                            dst360Attached = false
+                            emitBleDbg("DST 360 non détecté (réponse FTA négative) -> Mode DISTO X4 seul actif.")
+                            emitTelemetry()
+                        }
+                    }
+                    if (txt.contains("243")) {
+                        emitEvent(
+                            mapOf(
+                                "type" to "error",
+                                "code" to 243,
+                                "message" to "Erreur 243 Leica : Mode de mesure incompatible. Laissez le DISTO X4 en mode P2P avec le DST 360."
+                            )
+                        )
+                    }
                     if (txt.contains("245")) {
                         emitEvent(
                             mapOf(
                                 "type" to "error",
                                 "code" to 245,
-                                "message" to "Erreur 245 Leica : Conflit d'état P2P/DST 360 ou commande invalide."
+                                "message" to "Erreur 245 Leica : Conflit d'état P2P/DST 360 ou commande invalide. Cliquez sur Clear et relancez le mode P2P."
                             )
                         )
                     }

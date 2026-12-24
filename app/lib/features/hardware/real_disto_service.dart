@@ -493,11 +493,11 @@ class RealDistoService extends DistoHardwareService {
   }
 
   @override
-  Future<void> startP2PMode() async {
+  Future<void> startP2PMode({bool force = false}) async {
     if (!_status.isConnected) {
       throw StateError('Aucun DISTO réel connecté.');
     }
-    if (!_status.dst360Attached) {
+    if (!force && !_status.dst360Attached) {
       DiagnosticsService.instance.log(
         'BLE',
         'DST 360 non détecté : mode P2P ignoré (DISTO X4 seul).',

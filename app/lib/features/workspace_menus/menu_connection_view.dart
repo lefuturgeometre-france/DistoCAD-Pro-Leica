@@ -138,7 +138,8 @@ class _MenuConnectionViewState extends State<MenuConnectionView> {
                             ),
                           if (st.isConnected)
                             FilledButton.tonalIcon(
-                              onPressed: widget.hardware.startP2PMode,
+                              onPressed: () => widget.hardware
+                                  .startP2PMode(force: true),
                               icon: const Icon(Icons.my_location),
                               label: const Text('Lancer Mode P2P'),
                             ),
@@ -187,7 +188,8 @@ class _MenuConnectionViewState extends State<MenuConnectionView> {
                               FilledButton(
                                 onPressed: () async {
                                   await widget.hardware.clearDevice();
-                                  await widget.hardware.startP2PMode();
+                                  await widget.hardware
+                                      .startP2PMode(force: true);
                                 },
                                 child: const Text('Clear + Relancer P2P'),
                               ),
