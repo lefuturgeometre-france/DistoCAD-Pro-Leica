@@ -1,12 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:archive/archive.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../core/app_theme.dart';
 import '../../core/constants.dart';
+import '../../src/rust/api/topo_api.dart' as rust_api;
 
 enum LengthUnit { m, cm, mm, ftIn }
 
@@ -82,6 +84,40 @@ class SettingsService extends ChangeNotifier {
   String defaultExportDir = '';
   int autoBackupIntervalMin = 5;
 
+  static const List<String> allPointColumns = [
+    'matricule',
+    'code',
+    'label',
+    'x',
+    'y',
+    'z',
+    'hz',
+    'v',
+    'di',
+    'dh',
+    'ht',
+    'station',
+    'mode',
+  ];
+
+  static const Map<String, String> pointColumnLabels = {
+    'matricule': 'Matricule',
+    'code': 'Code',
+    'label': 'Libellé',
+    'x': 'X (m)',
+    'y': 'Y (m)',
+    'z': 'Z (m)',
+    'hz': 'Hz',
+    'v': 'V',
+    'di': 'Di (m)',
+    'dh': 'Dh (m)',
+    'ht': 'ht (m)',
+    'station': 'Station',
+    'mode': 'Mode',
+  };
+
+  List<String> visiblePointColumns = List.of(allPointColumns);
+
   bool _loaded = false;
   bool get isLoaded => _loaded;
 
@@ -137,6 +173,16 @@ class SettingsService extends ChangeNotifier {
         autoBackupIntervalMin =
             ((map['autoBackupIntervalMin'] as num?)?.toInt() ?? 5)
                 .clamp(1, 60);
+        final colsRaw = map['visiblePointColumns'] as List<dynamic>?;
+        if (colsRaw != null && colsRaw.isNotEmpty) {
+          final parsed = colsRaw
+              .whereType<String>()
+              .where(allPointColumns.contains)
+              .toList();
+          if (parsed.isNotEmpty) {
+            visiblePointColumns = parsed;
+          }
+        }
       }
     } catch (_) {
       // Fallback safely to defaults if settings file is missing or unreadable.
@@ -146,10 +192,7 @@ class SettingsService extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> save() async {
-    try {
-      final f = await _settingsFile();
-      final map = {
+  Map<String, dynamic> toJsonMap() => {
         'themeStyle': themeStyle.name,
         'planTextSize': planTextSize,
         'savedDevices': savedDevices.map((d) => d.toJson()).toList(),
@@ -172,8 +215,75 @@ class SettingsService extends ChangeNotifier {
         'keepScreenOn': keepScreenOn,
         'defaultExportDir': defaultExportDir,
         'autoBackupIntervalMin': autoBackupIntervalMin,
+        'visiblePointColumns': visiblePointColumns,
       };
-      await f.writeAsString(const JsonEncoder.withIndent('  ').convert(map));
+
+  String exportJson() =>
+      const JsonEncoder.withIndent('  ').convert(toJsonMap());
+
+  Future<void> importJson(String raw) async {
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('Fichier de paramètres JSON invalide.');
+    }
+    final f = await _settingsFile();
+    await f.writeAsString(const JsonEncoder.withIndent('  ').convert(decoded));
+    await load();
+  }
+
+  /// Bundles the entire application data (settings, SQLite DB, photos, device
+  /// checks, and field logbooks) into a portable ZIP archive.
+  Future<Uint8List> exportFullAppBackupZip() async {
+    await save();
+    final dir = await getApplicationSupportDirectory();
+    final archive = Archive();
+    if (await dir.exists()) {
+      await for (final entity in dir.list(recursive: true, followLinks: false)) {
+        if (entity is File) {
+          final rel = entity.path
+              .substring(dir.path.length)
+              .replaceAll('\\', '/')
+              .replaceFirst(RegExp(r'^/'), '');
+          if (rel.isEmpty) continue;
+          final bytes = await entity.readAsBytes();
+          archive.addFile(ArchiveFile(rel, bytes.length, bytes));
+        }
+      }
+    }
+    return Uint8List.fromList(ZipEncoder().encode(archive));
+  }
+
+  /// Restores all projects, photos, logbooks, and user settings from a full
+  /// application backup ZIP.
+  Future<void> importFullAppBackupZip(Uint8List zipBytes) async {
+    final archive = ZipDecoder().decodeBytes(zipBytes);
+    if (archive.isEmpty) {
+      throw const FormatException('Archive de sauvegarde vide ou invalide.');
+    }
+    final dir = await getApplicationSupportDirectory();
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    for (final file in archive) {
+      if (!file.isFile) continue;
+      final cleanName = file.name.replaceAll('..', '').replaceAll('\\', '/');
+      if (cleanName.isEmpty) continue;
+      final outFile = File(
+        '${dir.path}${Platform.pathSeparator}${cleanName.replaceAll('/', Platform.pathSeparator)}',
+      );
+      await outFile.parent.create(recursive: true);
+      await outFile.writeAsBytes(file.content as List<int>, flush: true);
+    }
+    final dbPath =
+        '${dir.path}${Platform.pathSeparator}${AppConstants.dbFileName}';
+    await rust_api.initDatabase(dbPath: dbPath);
+    await load();
+  }
+
+  Future<void> save() async {
+    try {
+      final f = await _settingsFile();
+      await f.writeAsString(exportJson());
     } catch (_) {}
     notifyListeners();
   }

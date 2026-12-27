@@ -1,11 +1,18 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/app_theme.dart';
+import '../exports/export_helper.dart';
+import '../projects/topo_project_controller.dart';
 import 'settings_service.dart';
 
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key});
+  final TopoProjectController? controller;
+
+  const SettingsScreen({super.key, this.controller});
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -13,6 +20,8 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   final _settings = SettingsService.instance;
+  bool _backupBusy = false;
+  String? _backupStatus;
   late final TextEditingController _hiCtrl;
   late final TextEditingController _htCtrl;
   late final TextEditingController _prefixCtrl;
@@ -563,12 +572,234 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ),
               ),
+              const SizedBox(height: 16),
+
+              // 5. Colonnes du Tableau de Points
+              _sectionHeader(
+                  context, Icons.table_chart_outlined, '5. Colonnes du Tableau de Points'),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Choisissez les colonnes affichées dans le tableau des points :',
+                        style: TextStyle(fontSize: 13),
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: SettingsService.allPointColumns.map((key) {
+                          final selected =
+                              _settings.visiblePointColumns.contains(key);
+                          return FilterChip(
+                            label: Text(
+                                SettingsService.pointColumnLabels[key] ?? key),
+                            selected: selected,
+                            onSelected: (v) async {
+                              final next =
+                                  List<String>.from(_settings.visiblePointColumns);
+                              if (v) {
+                                if (!next.contains(key)) next.add(key);
+                              } else if (next.length > 1) {
+                                next.remove(key);
+                              }
+                              _settings.visiblePointColumns =
+                                  SettingsService.allPointColumns
+                                      .where(next.contains)
+                                      .toList();
+                              await _settings.save();
+                            },
+                          );
+                        }).toList(),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              // 6. Export / Import Paramètres & Sauvegarde Complète
+              _sectionHeader(context, Icons.import_export,
+                  '6. Sauvegarde & Transfert (Paramètres / Application)'),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (_backupBusy) ...[
+                        const LinearProgressIndicator(),
+                        const SizedBox(height: 10),
+                      ],
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          FilledButton.tonalIcon(
+                            onPressed: _backupBusy ? null : _exportSettings,
+                            icon: const Icon(Icons.upload_file, size: 18),
+                            label: const Text('Exporter Paramètres (.json)'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: _backupBusy ? null : _importSettings,
+                            icon: const Icon(Icons.download, size: 18),
+                            label: const Text('Importer Paramètres (.json)'),
+                          ),
+                          FilledButton.icon(
+                            onPressed: _backupBusy ? null : _exportFullApp,
+                            icon: const Icon(Icons.archive, size: 18),
+                            label: const Text('Exporter Toute l\'App (.zip)'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: _backupBusy ? null : _importFullApp,
+                            icon: const Icon(Icons.restore, size: 18),
+                            label: const Text('Importer Toute l\'App (.zip)'),
+                          ),
+                        ],
+                      ),
+                      if (_backupStatus != null) ...[
+                        const SizedBox(height: 10),
+                        Text(
+                          _backupStatus!,
+                          style: const TextStyle(
+                              fontSize: 12, fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
               const SizedBox(height: 24),
             ],
           ),
         );
       },
     );
+  }
+
+  Future<void> _exportSettings() async {
+    setState(() {
+      _backupBusy = true;
+      _backupStatus = null;
+    });
+    try {
+      final raw = _settings.exportJson();
+      final saved = await saveExportBytes(
+        dialogTitle: 'Exporter les paramètres (.json)',
+        fileName: 'distocad_settings.json',
+        bytes: utf8.encode(raw),
+      );
+      if (saved != null && mounted) {
+        setState(() => _backupStatus = 'Paramètres exportés : $saved');
+      }
+    } catch (e) {
+      if (mounted) setState(() => _backupStatus = 'Erreur export : $e');
+    } finally {
+      if (mounted) setState(() => _backupBusy = false);
+    }
+  }
+
+  Future<void> _importSettings() async {
+    final res = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['json'],
+    );
+    final path = res.firstOrNull?.path;
+    if (path == null) return;
+    setState(() {
+      _backupBusy = true;
+      _backupStatus = null;
+    });
+    try {
+      final raw = await File(path).readAsString();
+      await _settings.importJson(raw);
+      _hiCtrl.text = _settings.defaultInstrumentHeight.toStringAsFixed(2);
+      _htCtrl.text = _settings.defaultTargetHeight.toStringAsFixed(2);
+      _prefixCtrl.text = _settings.pointPrefix;
+      _stepCtrl.text = _settings.pointStep.toString();
+      _helmertTolCtrl.text = _settings.helmertToleranceMm.toStringAsFixed(1);
+      _stakeoutTolCtrl.text = _settings.stakeoutToleranceMm.toStringAsFixed(1);
+      _bubbleTolCtrl.text = _settings.bubbleToleranceDeg.toStringAsFixed(1);
+      _wallThickCtrl.text = _settings.defaultWallThicknessCm.toStringAsFixed(1);
+      _exportDirCtrl.text = _settings.defaultExportDir;
+      if (mounted) {
+        setState(() => _backupStatus = 'Paramètres importés avec succès.');
+      }
+    } catch (e) {
+      if (mounted) setState(() => _backupStatus = 'Erreur import : $e');
+    } finally {
+      if (mounted) setState(() => _backupBusy = false);
+    }
+  }
+
+  Future<void> _exportFullApp() async {
+    setState(() {
+      _backupBusy = true;
+      _backupStatus = 'Création de la sauvegarde complète...';
+    });
+    try {
+      final bytes = await _settings.exportFullAppBackupZip();
+      final saved = await saveExportBytes(
+        dialogTitle: 'Exporter Toute l\'Application (.zip)',
+        fileName: 'distocad_pro_backup_complet.zip',
+        bytes: bytes,
+      );
+      if (saved != null && mounted) {
+        setState(() => _backupStatus = 'Sauvegarde complète exportée : $saved');
+      }
+    } catch (e) {
+      if (mounted) setState(() => _backupStatus = 'Erreur sauvegarde : $e');
+    } finally {
+      if (mounted) setState(() => _backupBusy = false);
+    }
+  }
+
+  Future<void> _importFullApp() async {
+    final res = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['zip'],
+    );
+    final path = res.firstOrNull?.path;
+    if (path == null) return;
+    if (!mounted) return;
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Restaurer toute l\'application ?'),
+        content: const Text(
+          'Cette opération va restaurer les projets, photos, carnets et paramètres contenus dans l\'archive ZIP.',
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Annuler')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Restaurer')),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+    setState(() {
+      _backupBusy = true;
+      _backupStatus = 'Restauration en cours...';
+    });
+    try {
+      final bytes = await File(path).readAsBytes();
+      await _settings.importFullAppBackupZip(bytes);
+      await widget.controller?.refreshProjects();
+      if (mounted) {
+        setState(() => _backupStatus =
+            'Application restaurée avec succès (projets & paramètres rechargés).');
+      }
+    } catch (e) {
+      if (mounted) setState(() => _backupStatus = 'Erreur restauration : $e');
+    } finally {
+      if (mounted) setState(() => _backupBusy = false);
+    }
   }
 
   Widget _sectionHeader(BuildContext context, IconData icon, String title) {

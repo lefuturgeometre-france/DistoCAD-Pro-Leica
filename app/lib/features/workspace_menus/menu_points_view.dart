@@ -419,135 +419,188 @@ class _MenuPointsViewState extends State<MenuPointsView> {
                           child: SingleChildScrollView(
                             controller: _hScrollCtrl,
                             scrollDirection: Axis.horizontal,
-                            child: DataTable(
-                          columns: [
-                            const DataColumn(label: Text('Matricule')),
-                            const DataColumn(label: Text('Code')),
-                            const DataColumn(label: Text('Libellé')),
-                            const DataColumn(label: Text('X (m)')),
-                            const DataColumn(label: Text('Y (m)')),
-                            const DataColumn(label: Text('Z (m)')),
-                            DataColumn(label: Text('Hz ($_angleHeader)')),
-                            DataColumn(label: Text('V ($_angleHeader)')),
-                            const DataColumn(label: Text('Di (m)')),
-                            const DataColumn(label: Text('Dh (m)')),
-                            const DataColumn(label: Text('ht (m)')),
-                            const DataColumn(label: Text('Station')),
-                            const DataColumn(label: Text('Mode')),
-                            const DataColumn(label: Text('Actions')),
-                          ],
-                          rows: filtered.reversed.map((pt) {
-                            final stName =
-                                stationsMap[pt.stationId.toInt()] ?? '';
-                            final dh = pt.slopeDist * math.sin(pt.vRad);
-                            return DataRow(
-                              onSelectChanged: (_) =>
-                                  _showPointDetailDialog(pt, stName),
-                              cells: [
-                                DataCell(
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      if (pt.isReferencePoint)
-                                        const Padding(
-                                          padding: EdgeInsets.only(right: 4),
-                                          child: Icon(Icons.my_location,
-                                              size: 14, color: Colors.amber),
+                            child: ListenableBuilder(
+                              listenable: SettingsService.instance,
+                              builder: (context, _) {
+                                final cols = SettingsService
+                                    .instance.visiblePointColumns;
+                                DataColumn colHeader(String key) {
+                                  switch (key) {
+                                    case 'hz':
+                                      return DataColumn(
+                                          label: Text('Hz ($_angleHeader)'));
+                                    case 'v':
+                                      return DataColumn(
+                                          label: Text('V ($_angleHeader)'));
+                                    default:
+                                      return DataColumn(
+                                          label: Text(SettingsService
+                                                  .pointColumnLabels[key] ??
+                                              key));
+                                  }
+                                }
+
+                                DataCell colCell(String key,
+                                    MeasuredPointDto pt, String stName, double dh) {
+                                  switch (key) {
+                                    case 'matricule':
+                                      return DataCell(
+                                        Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            if (pt.isReferencePoint)
+                                              const Padding(
+                                                padding:
+                                                    EdgeInsets.only(right: 4),
+                                                child: Icon(Icons.my_location,
+                                                    size: 14,
+                                                    color: Colors.amber),
+                                              ),
+                                            Text(pt.pointNumber,
+                                                style: const TextStyle(
+                                                    fontWeight:
+                                                        FontWeight.bold)),
+                                          ],
                                         ),
-                                      Text(pt.pointNumber,
+                                      );
+                                    case 'code':
+                                      return DataCell(Text(pt.code));
+                                    case 'label':
+                                      return DataCell(Text(pt.label));
+                                    case 'x':
+                                      return DataCell(Text(
+                                          pt.x.toStringAsFixed(3),
                                           style: const TextStyle(
-                                              fontWeight: FontWeight.bold)),
-                                    ],
-                                  ),
-                                ),
-                                DataCell(Text(pt.code)),
-                                DataCell(Text(pt.label)),
-                                DataCell(Text(pt.x.toStringAsFixed(3),
-                                    style: const TextStyle(
-                                        fontFamily: 'monospace'))),
-                                DataCell(Text(pt.y.toStringAsFixed(3),
-                                    style: const TextStyle(
-                                        fontFamily: 'monospace'))),
-                                DataCell(Text(pt.z.toStringAsFixed(3),
-                                    style: const TextStyle(
-                                        fontFamily: 'monospace'))),
-                                DataCell(Text(_fmtAngleRad(pt.hzRad),
-                                    style: const TextStyle(
-                                        fontFamily: 'monospace'))),
-                                DataCell(Text(_fmtAngleRad(pt.vRad),
-                                    style: const TextStyle(
-                                        fontFamily: 'monospace'))),
-                                DataCell(Text(pt.slopeDist.toStringAsFixed(4),
-                                    style: const TextStyle(
-                                        fontFamily: 'monospace'))),
-                                DataCell(Text(dh.toStringAsFixed(4),
-                                    style: const TextStyle(
-                                        fontFamily: 'monospace'))),
-                                DataCell(Text(
-                                    pt.targetHeight.toStringAsFixed(2),
-                                    style: const TextStyle(
-                                        fontFamily: 'monospace'))),
-                                DataCell(Text(stName)),
-                                DataCell(Text(pt.mode)),
-                                DataCell(
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      IconButton(
-                                        tooltip: 'Détails complets',
-                                        icon: const Icon(Icons.info_outline,
-                                            size: 18),
-                                        onPressed: () =>
-                                            _showPointDetailDialog(pt, stName),
-                                      ),
-                                      IconButton(
-                                        tooltip: 'Centrer sur le croquis',
-                                        icon: const Icon(
-                                            Icons.center_focus_strong,
-                                            size: 18),
-                                        onPressed: () =>
-                                            widget.onCenterPoint(pt),
-                                      ),
-                                      IconButton(
-                                        tooltip: 'Modifier',
-                                        icon: const Icon(Icons.edit_outlined,
-                                            size: 18),
-                                        onPressed: () => _editPointDialog(pt),
-                                      ),
-                                      IconButton(
-                                        tooltip: 'Basculer Repère',
-                                        icon: Icon(
-                                          Icons.my_location,
-                                          size: 18,
-                                          color: pt.isReferencePoint
-                                              ? Colors.amber
-                                              : null,
+                                              fontFamily: 'monospace')));
+                                    case 'y':
+                                      return DataCell(Text(
+                                          pt.y.toStringAsFixed(3),
+                                          style: const TextStyle(
+                                              fontFamily: 'monospace')));
+                                    case 'z':
+                                      return DataCell(Text(
+                                          pt.z.toStringAsFixed(3),
+                                          style: const TextStyle(
+                                              fontFamily: 'monospace')));
+                                    case 'hz':
+                                      return DataCell(Text(
+                                          _fmtAngleRad(pt.hzRad),
+                                          style: const TextStyle(
+                                              fontFamily: 'monospace')));
+                                    case 'v':
+                                      return DataCell(Text(
+                                          _fmtAngleRad(pt.vRad),
+                                          style: const TextStyle(
+                                              fontFamily: 'monospace')));
+                                    case 'di':
+                                      return DataCell(Text(
+                                          pt.slopeDist.toStringAsFixed(4),
+                                          style: const TextStyle(
+                                              fontFamily: 'monospace')));
+                                    case 'dh':
+                                      return DataCell(Text(
+                                          dh.toStringAsFixed(4),
+                                          style: const TextStyle(
+                                              fontFamily: 'monospace')));
+                                    case 'ht':
+                                      return DataCell(Text(
+                                          pt.targetHeight.toStringAsFixed(2),
+                                          style: const TextStyle(
+                                              fontFamily: 'monospace')));
+                                    case 'station':
+                                      return DataCell(Text(stName));
+                                    case 'mode':
+                                      return DataCell(Text(pt.mode));
+                                    default:
+                                      return const DataCell(Text(''));
+                                  }
+                                }
+
+                                return DataTable(
+                                  columns: [
+                                    for (final k in cols) colHeader(k),
+                                    const DataColumn(label: Text('Actions')),
+                                  ],
+                                  rows: filtered.reversed.map((pt) {
+                                    final stName =
+                                        stationsMap[pt.stationId.toInt()] ?? '';
+                                    final dh = pt.slopeDist * math.sin(pt.vRad);
+                                    return DataRow(
+                                      onSelectChanged: (_) =>
+                                          _showPointDetailDialog(pt, stName),
+                                      cells: [
+                                        for (final k in cols)
+                                          colCell(k, pt, stName, dh),
+                                        DataCell(
+                                          Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              IconButton(
+                                                tooltip: 'Détails complets',
+                                                icon: const Icon(
+                                                    Icons.info_outline,
+                                                    size: 18),
+                                                onPressed: () =>
+                                                    _showPointDetailDialog(
+                                                        pt, stName),
+                                              ),
+                                              IconButton(
+                                                tooltip:
+                                                    'Centrer sur le croquis',
+                                                icon: const Icon(
+                                                    Icons.center_focus_strong,
+                                                    size: 18),
+                                                onPressed: () =>
+                                                    widget.onCenterPoint(pt),
+                                              ),
+                                              IconButton(
+                                                tooltip: 'Modifier',
+                                                icon: const Icon(
+                                                    Icons.edit_outlined,
+                                                    size: 18),
+                                                onPressed: () =>
+                                                    _editPointDialog(pt),
+                                              ),
+                                              IconButton(
+                                                tooltip: 'Basculer Repère',
+                                                icon: Icon(
+                                                  Icons.my_location,
+                                                  size: 18,
+                                                  color: pt.isReferencePoint
+                                                      ? Colors.amber
+                                                      : null,
+                                                ),
+                                                onPressed: () => widget
+                                                    .controller
+                                                    .updateObservationCoding(
+                                                  observationId:
+                                                      pt.observationId.toInt(),
+                                                  code: pt.code,
+                                                  label: pt.label,
+                                                  isReferencePoint:
+                                                      !pt.isReferencePoint,
+                                                ),
+                                              ),
+                                              IconButton(
+                                                tooltip: 'Supprimer',
+                                                icon: const Icon(
+                                                    Icons.delete_outline,
+                                                    size: 18),
+                                                onPressed: () => widget
+                                                    .controller
+                                                    .deleteObservation(pt
+                                                        .observationId
+                                                        .toInt()),
+                                              ),
+                                            ],
+                                          ),
                                         ),
-                                        onPressed: () => widget.controller
-                                            .updateObservationCoding(
-                                          observationId:
-                                              pt.observationId.toInt(),
-                                          code: pt.code,
-                                          label: pt.label,
-                                          isReferencePoint:
-                                              !pt.isReferencePoint,
-                                        ),
-                                      ),
-                                      IconButton(
-                                        tooltip: 'Supprimer',
-                                        icon: const Icon(Icons.delete_outline,
-                                            size: 18),
-                                        onPressed: () => widget.controller
-                                            .deleteObservation(
-                                                pt.observationId.toInt()),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            );
-                          }).toList(),
-                        ),
+                                      ],
+                                    );
+                                  }).toList(),
+                                );
+                              },
+                            ),
                       ),
                     ),
                   ),

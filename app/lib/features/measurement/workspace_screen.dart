@@ -308,7 +308,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
               onTap: () {
                 Navigator.pop(ctx);
                 Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const SettingsScreen()),
+                  MaterialPageRoute(builder: (_) => SettingsScreen(controller: widget.controller)),
                 );
               },
             ),

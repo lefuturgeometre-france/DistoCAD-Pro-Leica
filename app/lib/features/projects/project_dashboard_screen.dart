@@ -380,7 +380,7 @@ class _ProjectDashboardScreenState extends State<ProjectDashboardScreen> {
               IconButton(
                 tooltip: 'Paramètres',
                 onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const SettingsScreen()),
+                  MaterialPageRoute(builder: (_) => SettingsScreen(controller: widget.controller)),
                 ),
                 icon: const Icon(Icons.settings_outlined),
               ),
