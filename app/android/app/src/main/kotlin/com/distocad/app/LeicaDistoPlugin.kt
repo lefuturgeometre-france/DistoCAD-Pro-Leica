@@ -85,6 +85,7 @@ class LeicaDistoPlugin(
     private var dst360Attached = false
     private val cccdQueue = ArrayDeque<BluetoothGattCharacteristic>()
     private var cccdWriting = false
+    private var cccdTimeoutRunnable: Runnable? = null
     private var servicesDiscoveredStarted = false
     private var ftaProbePending = false
     private var lastImuBasicMeasMs = 0L
@@ -556,13 +557,15 @@ class LeicaDistoPlugin(
                 distChar
             ).forEach { cccdQueue.add(it) }
             emitBleDbg("Subscribing ${cccdQueue.size} GATT characteristics sequentially (isYeti=$isYeti)")
-            subscribeNextCccd(gatt)
+            mainHandler.post { subscribeNextCccd(gatt) }
         }
 
         @SuppressLint("MissingPermission")
         @Suppress("DEPRECATION")
         private fun subscribeNextCccd(gatt: BluetoothGatt) {
             if (cccdWriting) return
+            cccdTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+            cccdTimeoutRunnable = null
             while (cccdQueue.isNotEmpty()) {
                 val ch = cccdQueue.removeFirst()
                 gatt.setCharacteristicNotification(ch, true)
@@ -582,15 +585,19 @@ class LeicaDistoPlugin(
                     gatt.writeDescriptor(desc)
                 }
                 if (started) {
-                    // Safety fallback if a stack drops onDescriptorWrite
-                    mainHandler.postDelayed({
+                    // Safety fallback if a stack drops onDescriptorWrite (cancelled in onDescriptorWrite)
+                    val timeoutTask = Runnable {
                         if (cccdWriting && bluetoothGatt == gatt) {
+                            emitBleDbg("CCCD timeout on ${ch.uuid}, advancing...")
                             cccdWriting = false
                             subscribeNextCccd(gatt)
                         }
-                    }, 350L)
+                    }
+                    cccdTimeoutRunnable = timeoutTask
+                    mainHandler.postDelayed(timeoutTask, 2000L)
                     return
                 }
+                emitBleDbg("CCCD write start failed for ${ch.uuid}")
                 cccdWriting = false
             }
 
@@ -618,11 +625,13 @@ class LeicaDistoPlugin(
             descriptor: BluetoothGattDescriptor,
             status: Int
         ) {
-            if (status != BluetoothGatt.GATT_SUCCESS) {
-                emitBleDbg("CCCD write ${descriptor.characteristic.uuid} status=$status")
+            mainHandler.post {
+                cccdTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+                cccdTimeoutRunnable = null
+                emitBleDbg("CCCD ${descriptor.characteristic.uuid} -> status=$status")
+                cccdWriting = false
+                subscribeNextCccd(gatt)
             }
-            cccdWriting = false
-            mainHandler.post { subscribeNextCccd(gatt) }
         }
 
         override fun onCharacteristicWrite(
