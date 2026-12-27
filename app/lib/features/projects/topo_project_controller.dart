@@ -18,6 +18,7 @@ import '../../src/rust/importers/dxf_importer.dart';
 import '../../src/rust/importers/points_importer.dart';
 import '../../src/rust/math/auto_match.dart';
 import '../../src/rust/math/cogo.dart';
+import '../stations/device_check_dialog.dart';
 import '../../src/rust/math/facade.dart';
 import '../../src/rust/math/helmert.dart';
 import '../hardware/disto_hardware_service.dart';
@@ -131,6 +132,14 @@ class TopoProjectController extends ChangeNotifier {
   String _nextPointNumber = 'P1';
   String _mode = 'plan';
   String? _lastUsedCode;
+  List<DeviceCheckEntry> _deviceCheckResults = [];
+
+  List<DeviceCheckEntry> get deviceCheckResults => _deviceCheckResults;
+
+  void setDeviceCheckResults(List<DeviceCheckEntry> entries) {
+    _deviceCheckResults = List<DeviceCheckEntry>.from(entries);
+    notifyListeners();
+  }
 
   bool get initialized => _initialized;
   bool get loading => _loading;

@@ -246,12 +246,12 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
     if (st == null || ref == null) return;
     try {
       final m = await widget.hardware.measureManual(
-        hzDeg: _parse(_modeAHzCtrl, 0.0),
-        vDeg: _parse(_modeAVCtrl, 90.0),
+        hzDeg: _displayToDeg(_parse(_modeAHzCtrl, 0.0)),
+        vDeg: _displayToDeg(_parse(_modeAVCtrl, _degToDisplay(90.0))),
         slopeDistM: _parse(_modeADiCtrl, 5.0),
       );
-      _modeAHzCtrl.text = m.hzDeg.toStringAsFixed(2);
-      _modeAVCtrl.text = m.vDeg.toStringAsFixed(2);
+      _modeAHzCtrl.text = _degToDisplay(m.hzDeg).toStringAsFixed(3);
+      _modeAVCtrl.text = _degToDisplay(m.vDeg).toStringAsFixed(3);
       _modeADiCtrl.text = m.slopeDistM.toStringAsFixed(4);
 
       final dx = ref.x - st.x;
@@ -307,6 +307,7 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
         residuals: const [],
       );
     }
+    _draftsBySurvey.remove(widget.controller.activeSurvey?.id.toInt() ?? 0);
     if (mounted) Navigator.pop(context);
   }
 
@@ -495,6 +496,7 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
         residuals: resDtos,
       );
     }
+    _draftsBySurvey.remove(widget.controller.activeSurvey?.id.toInt() ?? 0);
     if (mounted) Navigator.pop(context);
   }
 
@@ -751,6 +753,25 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
                                           ),
                                         ),
                                       ),
+                                      if (_sightings.length > 2)
+                                        IconButton(
+                                          tooltip: 'Supprimer cette visée',
+                                          visualDensity: VisualDensity.compact,
+                                          onPressed: () {
+                                            setState(() {
+                                              final removed =
+                                                  _sightings.removeAt(idx);
+                                              removed.dispose();
+                                              if (_nextAutoFillIdx >=
+                                                  _sightings.length) {
+                                                _nextAutoFillIdx = 0;
+                                              }
+                                            });
+                                            _saveDraft();
+                                          },
+                                          icon: const Icon(Icons.delete_outline,
+                                              size: 18, color: Colors.redAccent),
+                                        ),
                                       FilledButton.tonalIcon(
                                         style: FilledButton.styleFrom(
                                           visualDensity: VisualDensity.compact,
@@ -801,6 +822,10 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
                                                   p.observationId.toInt() == v)
                                               .firstOrNull;
                                           r.matchedLabel = pt?.pointNumber;
+                                          if (pt != null) {
+                                            r.htCtrl.text = pt.targetHeight
+                                                .toStringAsFixed(2);
+                                          }
                                         });
                                         _saveDraft();
                                       },
@@ -832,6 +857,16 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
                                           controller: r.diCtrl,
                                           decoration: const InputDecoration(
                                               labelText: 'Di (m)',
+                                              isDense: true),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      SizedBox(
+                                        width: 68,
+                                        child: TextField(
+                                          controller: r.htCtrl,
+                                          decoration: const InputDecoration(
+                                              labelText: 'ht (m)',
                                               isDense: true),
                                         ),
                                       ),

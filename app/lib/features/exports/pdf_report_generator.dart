@@ -11,6 +11,7 @@ import '../../src/rust/db/sqlite.dart';
 import '../../src/rust/math/smart_room.dart';
 import '../photo_measure/photo_measure_view.dart';
 import '../smart_room/smart_room_models.dart';
+import '../stations/device_check_dialog.dart';
 
 class PdfReportGenerator {
   static pw.ThemeData? _cachedTheme;
@@ -364,6 +365,7 @@ class PdfReportGenerator {
     required String projectName,
     required String surveyName,
     required StationDeviationReportDto report,
+    List<DeviceCheckEntry> deviceChecks = const [],
     required String outputPath,
   }) async {
     final theme = await _loadUnicodeTheme();
@@ -420,6 +422,37 @@ class PdfReportGenerator {
                 ]).toList(),
               ),
             ],
+          if (deviceChecks.any((c) => c.isComplete)) ...[
+            pw.SizedBox(height: 14),
+            pw.Text(
+              'Contrôle Appareil — Double Retournement (Face I / Face II)',
+              style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold),
+            ),
+            pw.SizedBox(height: 4),
+            pw.TableHelper.fromTextArray(
+              headerStyle: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold),
+              cellStyle: const pw.TextStyle(fontSize: 8),
+              headers: [
+                'Cible',
+                'ΔDi (mm)',
+                '2c Hz (mgon)',
+                '2i V (mgon)',
+                'ΔXY (mm)',
+                'ΔZ (mm)',
+              ],
+              data: deviceChecks
+                  .where((c) => c.isComplete)
+                  .map((c) => [
+                        c.label,
+                        c.deltaDistMm.toStringAsFixed(1),
+                        c.collimation2cMgon.toStringAsFixed(1),
+                        c.verticalIndex2iMgon.toStringAsFixed(1),
+                        c.deltaXyMm.toStringAsFixed(1),
+                        c.deltaZMm.toStringAsFixed(1),
+                      ])
+                  .toList(),
+            ),
+          ],
         ],
       ),
     );

@@ -1,7 +1,8 @@
-import 'dart:typed_data';
+import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../../src/rust/api/topo_api.dart' as rust_api;
 import '../../src/rust/db/sqlite.dart';
@@ -92,21 +93,29 @@ class _StationReportDialogState extends State<StationReportDialog> {
   Future<void> _exportCsv() async {
     final sid = _surveyId;
     if (sid == null) return;
-    final uri = await FilePicker.saveFile(
-      dialogTitle: 'Exporter Rapport Écarts (.csv)',
-      fileName: 'rapport_ecarts_stations.csv',
-      bytes: Uint8List(0),
-    );
-    final path = uri?.toFilePath();
-    if (path == null || path.isEmpty) return;
+    final tmpDir = await getTemporaryDirectory();
+    final tmpPath =
+        '${tmpDir.path}${Platform.pathSeparator}rapport_ecarts_stations.csv';
     await rust_api.exportStationReportCsv(
       surveyId: sid,
-      outputPath: path,
+      outputPath: tmpPath,
       warnThresholdMm: _warnMm,
       failThresholdMm: _failMm,
     );
+    final bytes = await File(tmpPath).readAsBytes();
+    final uri = await FilePicker.saveFile(
+      dialogTitle: 'Exporter Rapport Écarts (.csv)',
+      fileName: 'rapport_ecarts_stations.csv',
+      bytes: bytes,
+    );
+    final path = uri?.toFilePath();
+    if (path != null && path.isNotEmpty && !path.startsWith('content://')) {
+      try {
+        await File(path).writeAsBytes(bytes, flush: true);
+      } catch (_) {}
+    }
     if (mounted) {
-      setState(() => _statusMsg = 'CSV exporté : $path');
+      setState(() => _statusMsg = 'CSV exporté : ${path ?? "rapport_ecarts_stations.csv"}');
     }
   }
 
@@ -114,23 +123,32 @@ class _StationReportDialogState extends State<StationReportDialog> {
     final rep = _report;
     final proj = widget.controller.activeProject;
     if (rep == null || proj == null) return;
-    final uri = await FilePicker.saveFile(
-      dialogTitle: 'Exporter Rapport Écarts (.pdf)',
-      fileName: 'rapport_ecarts_stations.pdf',
-      bytes: Uint8List(0),
-    );
-    final path = uri?.toFilePath();
-    if (path == null || path.isEmpty) return;
+    final tmpDir = await getTemporaryDirectory();
+    final tmpPath =
+        '${tmpDir.path}${Platform.pathSeparator}rapport_ecarts_stations.pdf';
     await PdfReportGenerator.generateStationReportPdf(
       projectName: proj.name,
       surveyName: widget.surveyNameOverride ??
           widget.controller.activeSurvey?.name ??
           'Relevé',
       report: rep,
-      outputPath: path,
+      deviceChecks: widget.controller.deviceCheckResults,
+      outputPath: tmpPath,
     );
+    final bytes = await File(tmpPath).readAsBytes();
+    final uri = await FilePicker.saveFile(
+      dialogTitle: 'Exporter Rapport Écarts (.pdf)',
+      fileName: 'rapport_ecarts_stations.pdf',
+      bytes: bytes,
+    );
+    final path = uri?.toFilePath();
+    if (path != null && path.isNotEmpty && !path.startsWith('content://')) {
+      try {
+        await File(path).writeAsBytes(bytes, flush: true);
+      } catch (_) {}
+    }
     if (mounted) {
-      setState(() => _statusMsg = 'PDF exporté : $path');
+      setState(() => _statusMsg = 'PDF exporté : ${path ?? "rapport_ecarts_stations.pdf"}');
     }
   }
 

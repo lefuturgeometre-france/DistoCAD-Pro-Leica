@@ -7,6 +7,7 @@ import '../diagnostics/diagnostics_service.dart';
 import '../hardware/disto_hardware_service.dart';
 import '../hardware/transfer_pc_panel.dart';
 import '../projects/topo_project_controller.dart';
+import '../stations/device_check_dialog.dart';
 import '../stations/p2p_leveling_dialog.dart';
 
 class MenuConnectionView extends StatefulWidget {
@@ -153,6 +154,17 @@ class _MenuConnectionViewState extends State<MenuConnectionView> {
                             ),
                             icon: const Icon(Icons.explore),
                             label: const Text('Assistant Niveau / P2P DST 360'),
+                          ),
+                          FilledButton.tonalIcon(
+                            onPressed: () => showDialog(
+                              context: context,
+                              builder: (_) => DeviceCheckDialog(
+                                controller: widget.controller,
+                                hardware: widget.hardware,
+                              ),
+                            ),
+                            icon: const Icon(Icons.verified_outlined),
+                            label: const Text('Tester Appareil (Double Retournement)'),
                           ),
                         ],
                       ),

@@ -1413,16 +1413,49 @@ pub(crate) fn recompute_station_points_on(
     Ok(count)
 }
 
+pub fn increment_point_number(last: &str) -> String {
+    let trimmed = last.trim();
+    if trimmed.is_empty() {
+        return "P1".to_string();
+    }
+    let digit_start = trimmed
+        .char_indices()
+        .rev()
+        .take_while(|&(_, c)| c.is_ascii_digit())
+        .last()
+        .map(|(idx, _)| idx);
+    match digit_start {
+        Some(idx) => {
+            let prefix = &trimmed[..idx];
+            let digits = &trimmed[idx..];
+            let width = digits.len();
+            if let Ok(n) = digits.parse::<u64>() {
+                let next = n + 1;
+                if digits.starts_with('0') && width > 1 {
+                    format!("{prefix}{next:0width$}")
+                } else {
+                    format!("{prefix}{next}")
+                }
+            } else {
+                format!("{trimmed}1")
+            }
+        }
+        None => format!("{trimmed}1"),
+    }
+}
+
 pub fn get_next_point_number(survey_id: i64) -> Result<String, String> {
     with_conn(|conn| {
-        let count: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM observations WHERE survey_id = ?1",
-                params![survey_id],
-                |row| row.get(0),
-            )
-            .map_err(|e| format!("Failed to count observations: {e}"))?;
-        Ok(format!("P{}", count + 1))
+        let last_res = conn.query_row(
+            "SELECT point_number FROM observations WHERE survey_id = ?1 ORDER BY id DESC LIMIT 1",
+            params![survey_id],
+            |row| row.get::<_, String>(0),
+        );
+        match last_res {
+            Ok(s) => Ok(increment_point_number(&s)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok("P1".to_string()),
+            Err(e) => Err(format!("Failed to read last point number: {e}")),
+        }
     })
 }
 
@@ -3073,6 +3106,10 @@ mod multi_facade_tests {
         let pts = list_survey_points_on(&conn, survey.id).unwrap();
         assert!((pts[0].x - 150.0).abs() < 1e-6);
         assert!((pts[0].y - 270.0).abs() < 1e-6);
+
+        assert_eq!(increment_point_number("R23"), "R24");
+        assert_eq!(increment_point_number("P09"), "P10");
+        assert_eq!(increment_point_number("P1"), "P2");
 
         // Reset to calculated -> returns to (100, 210)
         conn.execute(

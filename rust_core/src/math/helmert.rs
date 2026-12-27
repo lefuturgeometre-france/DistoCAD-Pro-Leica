@@ -275,4 +275,52 @@ mod tests {
         );
         assert!((p0.x - refs[0].known_x - res.residuals[0].dx).abs() < 1e-6);
     }
+
+    #[test]
+    fn test_helmert_roundtrip_2pts_and_arbitrary_g0_hi_ht() {
+        // Station 2 at arbitrary (X, Y, Z), G0 = 142.5°, hi = 1.62m, different ht per target
+        let true_station = StationCoords {
+            x: 1012.345,
+            y: 987.654,
+            z: 101.230,
+            g0_orientation: 142.5_f64.to_radians(),
+            instrument_height: 1.62,
+        };
+
+        let refs = vec![
+            make_obs_from_station(&true_station, "R1", 1025.0, 995.0, 102.1, 1.35),
+            make_obs_from_station(&true_station, "R2", 998.0, 975.0, 100.4, 1.80),
+        ];
+
+        let res = compute_helmert_resection(&refs, 1.62, false).unwrap();
+        assert!((res.station_x - true_station.x).abs() < 1e-9);
+        assert!((res.station_y - true_station.y).abs() < 1e-9);
+        assert!((res.station_z - true_station.z).abs() < 1e-9);
+        assert!((res.g0_orientation_rad - true_station.g0_orientation).abs() < 1e-9);
+        assert!(res.rms_xy < 1e-9);
+        assert!(res.rms_z < 1e-9);
+
+        // Shoot a brand new point P4 from Station 2 and verify exact XYZ
+        let p4_true = (1005.12, 1003.45, 99.85);
+        let obs4 = make_obs_from_station(&true_station, "P4", p4_true.0, p4_true.1, p4_true.2, 1.50);
+        let solved_st = StationCoords {
+            x: res.station_x,
+            y: res.station_y,
+            z: res.station_z,
+            g0_orientation: res.g0_orientation_rad,
+            instrument_height: 1.62,
+        };
+        let p4_calc = polar_to_cartesian(
+            &solved_st,
+            &PolarObservation {
+                hz_rad: obs4.hz_rad,
+                v_rad: obs4.v_rad,
+                slope_dist: obs4.slope_dist,
+                target_height: obs4.target_height,
+            },
+        );
+        assert!((p4_calc.x - p4_true.0).abs() < 1e-9);
+        assert!((p4_calc.y - p4_true.1).abs() < 1e-9);
+        assert!((p4_calc.z - p4_true.2).abs() < 1e-9);
+    }
 }
