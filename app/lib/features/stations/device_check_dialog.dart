@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../hardware/disto_hardware_service.dart';
 import '../projects/topo_project_controller.dart';
+import '../settings/settings_service.dart';
 
 class DeviceCheckEntry {
   final String label;
@@ -46,12 +47,19 @@ class DeviceCheckEntry {
     return diff * 1000.0;
   }
 
-  /// Vertical index error 2i in mgon: (V1 + V2) - 400 gon.
+  /// Vertical index error 2i in mgon:
+  /// - If Face II is plunged (V2 > 180°): (V1 + V2) - 400 gon.
+  /// - If Face II is rotated horizontally on DST 360 without plunging (V2 <= 180°): V2 - V1.
   double get verticalIndex2iMgon {
     if (!isComplete) return 0.0;
     final v1Gon = v1Deg! * 10.0 / 9.0;
     final v2Gon = v2Deg! * 10.0 / 9.0;
-    var diff = (v1Gon + v2Gon) - 400.0;
+    double diff;
+    if (v2Deg! > 180.0) {
+      diff = (v1Gon + v2Gon) - 400.0;
+    } else {
+      diff = v2Gon - v1Gon;
+    }
     while (diff > 200.0) {
       diff -= 400.0;
     }
@@ -68,9 +76,9 @@ class DeviceCheckEntry {
     final x1 = dh1 * math.sin(hz1Deg! * math.pi / 180.0);
     final y1 = dh1 * math.cos(hz1Deg! * math.pi / 180.0);
 
-    // Face II inverted direction (Hz2 - 180°, V2 = 360° - V1)
     final hz2Opp = (hz2Deg! - 180.0) * math.pi / 180.0;
-    final dh2 = di2M! * math.sin((360.0 - v2Deg!) * math.pi / 180.0);
+    final v2EffRad = (v2Deg! > 180.0 ? (360.0 - v2Deg!) : v2Deg!) * math.pi / 180.0;
+    final dh2 = di2M! * math.sin(v2EffRad);
     final x2 = dh2 * math.sin(hz2Opp);
     final y2 = dh2 * math.cos(hz2Opp);
 
@@ -81,7 +89,8 @@ class DeviceCheckEntry {
   double get deltaZMm {
     if (!isComplete) return 0.0;
     final dz1 = di1M! * math.cos(v1Deg! * math.pi / 180.0);
-    final dz2 = di2M! * math.cos((360.0 - v2Deg!) * math.pi / 180.0);
+    final v2EffRad = (v2Deg! > 180.0 ? (360.0 - v2Deg!) : v2Deg!) * math.pi / 180.0;
+    final dz2 = di2M! * math.cos(v2EffRad);
     return (dz2 - dz1) * 1000.0;
   }
 }
@@ -271,8 +280,23 @@ class _DeviceCheckDialogState extends State<DeviceCheckDialog> {
                               ),
                             ],
                           ),
-                          if (e.isComplete) ...[
+                          if (e.di1M != null || e.di2M != null) ...[
                             const SizedBox(height: 6),
+                            if (e.di1M != null)
+                              Text(
+                                'F1: Hz=${SettingsService.instance.formatAngle(e.hz1Deg!)}  V=${SettingsService.instance.formatAngle(e.v1Deg!)}  Di=${e.di1M!.toStringAsFixed(4)}m',
+                                style: const TextStyle(
+                                    fontFamily: 'monospace', fontSize: 11),
+                              ),
+                            if (e.di2M != null)
+                              Text(
+                                'F2: Hz=${SettingsService.instance.formatAngle(e.hz2Deg!)}  V=${SettingsService.instance.formatAngle(e.v2Deg!)}  Di=${e.di2M!.toStringAsFixed(4)}m',
+                                style: const TextStyle(
+                                    fontFamily: 'monospace', fontSize: 11),
+                              ),
+                          ],
+                          if (e.isComplete) ...[
+                            const SizedBox(height: 4),
                             Text(
                               'ΔDi: ${e.deltaDistMm.toStringAsFixed(1)} mm  •  2c (Hz): ${e.collimation2cMgon.toStringAsFixed(1)} mgon  •  2i (V): ${e.verticalIndex2iMgon.toStringAsFixed(1)} mgon  •  ΔXY: ${e.deltaXyMm.toStringAsFixed(1)} mm  •  ΔZ: ${e.deltaZMm.toStringAsFixed(1)} mm',
                               style: TextStyle(
