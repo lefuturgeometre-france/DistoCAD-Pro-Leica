@@ -966,8 +966,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
         ),
       WorkspaceMenu.controle => MenuControlView(
           controller: widget.controller,
-          onReturnToCanvas: () =>
-              setState(() => _activeMenu = WorkspaceMenu.leve),
+          hardware: widget.hardware,
         ),
       WorkspaceMenu.implantation => MenuStakeoutView(
           controller: widget.controller,

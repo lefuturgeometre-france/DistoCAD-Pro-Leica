@@ -562,7 +562,24 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
       newG0Rad: g0,
     );
     final sid = widget.controller.activeSurvey?.id;
+    final ref = _resolveTargetKey(_modeATargetKey);
     if (sid != null) {
+      final resList = <StationResidualReportDto>[
+        if (ref != null)
+          StationResidualReportDto(
+            label: ref.label,
+            knownX: ref.x,
+            knownY: ref.y,
+            knownZ: ref.z,
+            measuredX: ref.x,
+            measuredY: ref.y,
+            measuredZ: ref.z,
+            dxMm: 0.0,
+            dyMm: 0.0,
+            dxyMm: (_modeADeltaDistMm ?? 0.0).abs(),
+            dzMm: 0.0,
+          ),
+      ];
       await rust_api.saveStationResectionReport(
         surveyId: sid,
         stationId: st.id,
@@ -573,7 +590,7 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
         scaleFactor: 1.0,
         deltaG0Deg: _modeADeltaG0Deg ?? 0.0,
         controlDistDiffMm: _modeADeltaDistMm ?? 0.0,
-        residuals: const [],
+        residuals: resList,
       );
     }
     _draftsBySurvey.remove(widget.controller.activeSurvey?.id.toInt() ?? 0);
@@ -822,6 +839,7 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
 
   Future<void> _applyAntennaStation() async {
     final setup = _resolveTargetKey(_antSetupKey);
+    final back = _resolveTargetKey(_antBackKey);
     final g0 = _antComputedG0Rad;
     if (setup == null || g0 == null) return;
     await widget.controller.createStation(
@@ -834,6 +852,39 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
       g0Deg: g0 * 180.0 / math.pi,
       instrumentHeight: _parse(_antHiCtrl, 1.5),
     );
+    final sid = widget.controller.activeSurvey?.id;
+    final activeSt = widget.controller.activeStation;
+    if (sid != null && activeSt != null) {
+      final dDh = _antDeltaDhMm ?? 0.0;
+      final dZ = _antDeltaZMm ?? 0.0;
+      await rust_api.saveStationResectionReport(
+        surveyId: sid,
+        stationId: activeSt.id,
+        stationType: 'ANTENNE',
+        rmsXyMm: dDh.abs(),
+        rmsZMm: dZ.abs(),
+        maxDxyMm: dDh.abs(),
+        scaleFactor: 1.0,
+        deltaG0Deg: 0.0,
+        controlDistDiffMm: dDh,
+        residuals: [
+          if (back != null)
+            StationResidualReportDto(
+              label: '${setup.label} → ${back.label}',
+              knownX: back.x,
+              knownY: back.y,
+              knownZ: back.z,
+              measuredX: back.x,
+              measuredY: back.y,
+              measuredZ: back.z + dZ / 1000.0,
+              dxMm: 0.0,
+              dyMm: 0.0,
+              dxyMm: dDh.abs(),
+              dzMm: dZ,
+            ),
+        ],
+      );
+    }
     if (mounted) Navigator.pop(context);
   }
 

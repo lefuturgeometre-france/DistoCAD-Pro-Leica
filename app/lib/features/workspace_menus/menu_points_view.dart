@@ -1,7 +1,10 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../src/rust/db/models.dart';
 import '../projects/topo_project_controller.dart';
+import '../settings/settings_service.dart';
 
 class MenuPointsView extends StatefulWidget {
   final TopoProjectController controller;
@@ -30,6 +33,56 @@ class _MenuPointsViewState extends State<MenuPointsView> {
     _hScrollCtrl.dispose();
     _vScrollCtrl.dispose();
     super.dispose();
+  }
+
+  String _fmtAngleRad(double rad) {
+    final deg = rad * 180.0 / math.pi;
+    return SettingsService.instance.formatAngle(deg);
+  }
+
+  String get _angleHeader =>
+      SettingsService.instance.angleUnit == AngleUnit.gon ? 'gon' : '°';
+
+  void _showPointDetailDialog(
+      MeasuredPointDto pt, String stationName) {
+    final dh = pt.slopeDist * math.sin(pt.vRad);
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Détail du point ${pt.pointNumber}'),
+        content: SelectableText(
+          'Station : $stationName\n'
+          'Code : ${pt.code.isEmpty ? "—" : pt.code}   •   Libellé : ${pt.label.isEmpty ? "—" : pt.label}\n'
+          'Mode : ${pt.mode}   •   Repère : ${pt.isReferencePoint ? "Oui" : "Non"}\n\n'
+          'Coordonnées :\n'
+          '  X = ${pt.x.toStringAsFixed(4)} m\n'
+          '  Y = ${pt.y.toStringAsFixed(4)} m\n'
+          '  Z = ${pt.z.toStringAsFixed(4)} m\n\n'
+          'Observations brutes :\n'
+          '  Hz = ${_fmtAngleRad(pt.hzRad)}\n'
+          '  V  = ${_fmtAngleRad(pt.vRad)}\n'
+          '  Di = ${pt.slopeDist.toStringAsFixed(4)} m\n'
+          '  Dh = ${dh.toStringAsFixed(4)} m\n'
+          '  ht = ${pt.targetHeight.toStringAsFixed(2)} m\n\n'
+          'Horodatage : ${pt.timestamp}',
+          style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Fermer'),
+          ),
+          FilledButton.tonalIcon(
+            onPressed: () {
+              Navigator.pop(ctx);
+              widget.onCenterPoint(pt);
+            },
+            icon: const Icon(Icons.center_focus_strong, size: 16),
+            label: const Text('Centrer sur le plan'),
+          ),
+        ],
+      ),
+    );
   }
 
   void _showFiltersSheet() {
@@ -367,19 +420,29 @@ class _MenuPointsViewState extends State<MenuPointsView> {
                             controller: _hScrollCtrl,
                             scrollDirection: Axis.horizontal,
                             child: DataTable(
-                          columns: const [
-                            DataColumn(label: Text('Matricule')),
-                            DataColumn(label: Text('Code')),
-                            DataColumn(label: Text('Libellé')),
-                            DataColumn(label: Text('X (m)')),
-                            DataColumn(label: Text('Y (m)')),
-                            DataColumn(label: Text('Z (m)')),
-                            DataColumn(label: Text('Station')),
-                            DataColumn(label: Text('Mode')),
-                            DataColumn(label: Text('Actions')),
+                          columns: [
+                            const DataColumn(label: Text('Matricule')),
+                            const DataColumn(label: Text('Code')),
+                            const DataColumn(label: Text('Libellé')),
+                            const DataColumn(label: Text('X (m)')),
+                            const DataColumn(label: Text('Y (m)')),
+                            const DataColumn(label: Text('Z (m)')),
+                            DataColumn(label: Text('Hz ($_angleHeader)')),
+                            DataColumn(label: Text('V ($_angleHeader)')),
+                            const DataColumn(label: Text('Di (m)')),
+                            const DataColumn(label: Text('Dh (m)')),
+                            const DataColumn(label: Text('ht (m)')),
+                            const DataColumn(label: Text('Station')),
+                            const DataColumn(label: Text('Mode')),
+                            const DataColumn(label: Text('Actions')),
                           ],
                           rows: filtered.reversed.map((pt) {
+                            final stName =
+                                stationsMap[pt.stationId.toInt()] ?? '';
+                            final dh = pt.slopeDist * math.sin(pt.vRad);
                             return DataRow(
+                              onSelectChanged: (_) =>
+                                  _showPointDetailDialog(pt, stName),
                               cells: [
                                 DataCell(
                                   Row(
@@ -408,13 +471,35 @@ class _MenuPointsViewState extends State<MenuPointsView> {
                                 DataCell(Text(pt.z.toStringAsFixed(3),
                                     style: const TextStyle(
                                         fontFamily: 'monospace'))),
+                                DataCell(Text(_fmtAngleRad(pt.hzRad),
+                                    style: const TextStyle(
+                                        fontFamily: 'monospace'))),
+                                DataCell(Text(_fmtAngleRad(pt.vRad),
+                                    style: const TextStyle(
+                                        fontFamily: 'monospace'))),
+                                DataCell(Text(pt.slopeDist.toStringAsFixed(4),
+                                    style: const TextStyle(
+                                        fontFamily: 'monospace'))),
+                                DataCell(Text(dh.toStringAsFixed(4),
+                                    style: const TextStyle(
+                                        fontFamily: 'monospace'))),
                                 DataCell(Text(
-                                    stationsMap[pt.stationId.toInt()] ?? '')),
+                                    pt.targetHeight.toStringAsFixed(2),
+                                    style: const TextStyle(
+                                        fontFamily: 'monospace'))),
+                                DataCell(Text(stName)),
                                 DataCell(Text(pt.mode)),
                                 DataCell(
                                   Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
+                                      IconButton(
+                                        tooltip: 'Détails complets',
+                                        icon: const Icon(Icons.info_outline,
+                                            size: 18),
+                                        onPressed: () =>
+                                            _showPointDetailDialog(pt, stName),
+                                      ),
                                       IconButton(
                                         tooltip: 'Centrer sur le croquis',
                                         icon: const Icon(

@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:pdf/pdf.dart';
@@ -10,11 +11,143 @@ import '../../src/rust/db/models.dart';
 import '../../src/rust/db/sqlite.dart';
 import '../../src/rust/math/smart_room.dart';
 import '../photo_measure/photo_measure_view.dart';
+import '../settings/settings_service.dart';
 import '../smart_room/smart_room_models.dart';
 import '../stations/device_check_dialog.dart';
 
 class PdfReportGenerator {
   static pw.ThemeData? _cachedTheme;
+
+  static pw.MemoryImage? _tryMemoryImage(Uint8List bytes) {
+    if (bytes.length < 16) return null;
+    try {
+      return pw.MemoryImage(bytes);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String _fmtAngleRad(double rad) {
+    final deg = rad * 180.0 / math.pi;
+    return SettingsService.instance.formatAngle(deg);
+  }
+
+  static String _fmtAngleDeg(double deg) {
+    return SettingsService.instance.formatAngle(deg);
+  }
+
+  static String _angleHeader() =>
+      SettingsService.instance.angleUnit == AngleUnit.gon ? 'gon' : '°';
+
+  static List<pw.Widget> _buildStationDetailsWidgets(
+      StationDeviationReportDto rep) {
+    if (rep.stations.isEmpty) return const [];
+    final out = <pw.Widget>[
+      pw.Text(
+        'Contrôle & Détail des Calculs de Stations (${rep.globalStatus})',
+        style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold),
+      ),
+      pw.SizedBox(height: 4),
+      pw.Text(
+        'RMS Global XY: ${rep.globalRmsXyMm.toStringAsFixed(2)} mm | RMS Z: ${rep.globalRmsZMm.toStringAsFixed(2)} mm | Écart Max: ${rep.globalMaxDxyMm.toStringAsFixed(2)} mm',
+        style: const pw.TextStyle(fontSize: 9),
+      ),
+      pw.SizedBox(height: 4),
+      pw.TableHelper.fromTextArray(
+        headerStyle: pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold),
+        cellStyle: const pw.TextStyle(fontSize: 7.5),
+        headers: [
+          'Station',
+          'Mode',
+          'Xs, Ys, Zs (m)',
+          'G0 (${_angleHeader()})',
+          'ΔG0',
+          'ΔDh (mm)',
+          'RMS XY/Z (mm)',
+          'Statut',
+        ],
+        data: rep.stations
+            .map((s) => [
+                  s.stationName,
+                  s.stationType,
+                  '${s.x.toStringAsFixed(3)}, ${s.y.toStringAsFixed(3)}, ${s.z.toStringAsFixed(3)}',
+                  _fmtAngleDeg(s.g0Deg),
+                  _fmtAngleDeg(s.deltaG0Deg),
+                  s.controlDistDiffMm.toStringAsFixed(1),
+                  '${s.rmsXyMm.toStringAsFixed(1)} / ${s.rmsZMm.toStringAsFixed(1)}',
+                  s.status,
+                ])
+            .toList(),
+      ),
+    ];
+    for (final s in rep.stations) {
+      if (s.residuals.isEmpty) continue;
+      out.addAll([
+        pw.SizedBox(height: 6),
+        pw.Text(
+          'Détail des visées / repères — ${s.stationName} (${s.stationType})',
+          style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold),
+        ),
+        pw.SizedBox(height: 3),
+        pw.TableHelper.fromTextArray(
+          headerStyle:
+              pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold),
+          cellStyle: const pw.TextStyle(fontSize: 7.5),
+          headers: ['Cible / Repère', 'ΔX (mm)', 'ΔY (mm)', 'ΔXY (mm)', 'ΔZ (mm)'],
+          data: s.residuals
+              .map((r) => [
+                    r.label,
+                    r.dxMm.toStringAsFixed(1),
+                    r.dyMm.toStringAsFixed(1),
+                    r.dxyMm.toStringAsFixed(1),
+                    r.dzMm.toStringAsFixed(1),
+                  ])
+              .toList(),
+        ),
+      ]);
+    }
+    return out;
+  }
+
+  static List<pw.Widget> _buildDeviceChecksWidgets(
+      List<DeviceCheckEntry> checks) {
+    final completed = checks.where((c) => c.isComplete).toList();
+    if (completed.isEmpty) return const [];
+    return [
+      pw.SizedBox(height: 12),
+      pw.Text(
+        'Vérification Appareil — Double Retournement (F1 / F2)',
+        style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold),
+      ),
+      pw.SizedBox(height: 4),
+      pw.TableHelper.fromTextArray(
+        headerStyle: pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold),
+        cellStyle: const pw.TextStyle(fontSize: 7.5),
+        headers: [
+          'Cible',
+          'F1 Hz / V / Di',
+          'F2 Hz / V / Di',
+          'ΔDi (mm)',
+          '2c Hz (mgon)',
+          '2i V (mgon)',
+          'ΔXY (mm)',
+          'ΔZ (mm)',
+        ],
+        data: completed
+            .map((c) => [
+                  c.label,
+                  '${_fmtAngleDeg(c.hz1Deg!)} / ${_fmtAngleDeg(c.v1Deg!)} / ${c.di1M!.toStringAsFixed(4)}m',
+                  '${_fmtAngleDeg(c.hz2Deg!)} / ${_fmtAngleDeg(c.v2Deg!)} / ${c.di2M!.toStringAsFixed(4)}m',
+                  ((c.di2M! - c.di1M!) * 1000.0).toStringAsFixed(1),
+                  c.collimation2cMgon.toStringAsFixed(1),
+                  c.verticalIndex2iMgon.toStringAsFixed(1),
+                  c.deltaXyMm.toStringAsFixed(1),
+                  c.deltaZMm.toStringAsFixed(1),
+                ])
+            .toList(),
+      ),
+    ];
+  }
 
   static Future<pw.ThemeData> _loadUnicodeTheme() async {
     if (_cachedTheme != null) return _cachedTheme!;
@@ -66,6 +199,7 @@ class PdfReportGenerator {
     required List<ProjectPhotoDto> photos,
     required String outputPath,
     StationDeviationReportDto? stationReport,
+    List<DeviceCheckEntry> deviceChecks = const [],
   }) async {
     final theme = await _loadUnicodeTheme();
     final doc = pw.Document(theme: theme);
@@ -76,7 +210,10 @@ class PdfReportGenerator {
       final f = File(ph.filePath);
       if (await f.exists()) {
         final bytes = await f.readAsBytes();
-        photoImages.add((ph, pw.MemoryImage(bytes)));
+        final img = _tryMemoryImage(bytes);
+        if (img != null) {
+          photoImages.add((ph, img));
+        }
       }
     }
 
@@ -267,21 +404,36 @@ class PdfReportGenerator {
 
           // Points listing
           pw.Text(
-            'Listing des points',
+            'Listing des points (coordonnées & observations brutes)',
             style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold),
           ),
           pw.SizedBox(height: 4),
           pw.TableHelper.fromTextArray(
             headerStyle:
-                pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 8),
-            cellStyle: const pw.TextStyle(fontSize: 8),
-            headers: ['Matricule', 'X (m)', 'Y (m)', 'Z (m)', 'Code', 'Libellé'],
+                pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 7.5),
+            cellStyle: const pw.TextStyle(fontSize: 7.5),
+            headers: [
+              'Matricule',
+              'X (m)',
+              'Y (m)',
+              'Z (m)',
+              'Hz (${_angleHeader()})',
+              'V (${_angleHeader()})',
+              'Di (m)',
+              'ht (m)',
+              'Code',
+              'Libellé',
+            ],
             data: points
                 .map((p) => [
                       p.pointNumber,
                       p.x.toStringAsFixed(3),
                       p.y.toStringAsFixed(3),
                       p.z.toStringAsFixed(3),
+                      _fmtAngleRad(p.hzRad),
+                      _fmtAngleRad(p.vRad),
+                      p.slopeDist.toStringAsFixed(4),
+                      p.targetHeight.toStringAsFixed(2),
                       p.code,
                       p.label,
                     ])
@@ -327,31 +479,9 @@ class PdfReportGenerator {
           ],
           if (stationReport != null && stationReport.stations.isNotEmpty) ...[
             pw.SizedBox(height: 16),
-            pw.Text(
-              'Contrôle des Stations & Écarts (${stationReport.globalStatus})',
-              style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold),
-            ),
-            pw.SizedBox(height: 4),
-            pw.Text(
-              'RMS Global XY: ${stationReport.globalRmsXyMm.toStringAsFixed(2)} mm | RMS Z: ${stationReport.globalRmsZMm.toStringAsFixed(2)} mm | Max dXY: ${stationReport.globalMaxDxyMm.toStringAsFixed(2)} mm',
-              style: const pw.TextStyle(fontSize: 9),
-            ),
-            pw.SizedBox(height: 4),
-            pw.TableHelper.fromTextArray(
-              headerStyle: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold),
-              cellStyle: const pw.TextStyle(fontSize: 8),
-              headers: ['Station', 'Type', 'Points', 'RMS XY (mm)', 'RMS Z (mm)', 'Max (mm)', 'Statut'],
-              data: stationReport.stations.map((s) => [
-                s.stationName,
-                s.stationType,
-                '${s.pointCount}',
-                s.rmsXyMm.toStringAsFixed(2),
-                s.rmsZMm.toStringAsFixed(2),
-                s.maxDxyMm.toStringAsFixed(2),
-                s.status,
-              ]).toList(),
-            ),
+            ..._buildStationDetailsWidgets(stationReport),
           ],
+          ..._buildDeviceChecksWidgets(deviceChecks),
         ],
       ),
     );
@@ -687,7 +817,7 @@ class PdfReportGenerator {
     pw.MemoryImage? memImg;
     final f = File(photo.filePath);
     if (await f.exists()) {
-      memImg = pw.MemoryImage(await f.readAsBytes());
+      memImg = _tryMemoryImage(await f.readAsBytes());
     }
 
     doc.addPage(
@@ -745,6 +875,7 @@ class PdfReportGenerator {
     required StationDeviationReportDto stationReport,
     required List<(SmartRoomModel, RoomMetricsDto)> roomsWithMetrics,
     required String outputPath,
+    List<DeviceCheckEntry> deviceChecks = const [],
   }) async {
     final theme = await _loadUnicodeTheme();
     final doc = pw.Document(theme: theme);
@@ -762,25 +893,8 @@ class PdfReportGenerator {
             style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700),
           ),
           pw.SizedBox(height: 12),
-          pw.Text('1. Stations et tolérances',
-              style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
-          pw.SizedBox(height: 6),
-          pw.TableHelper.fromTextArray(
-            headerStyle:
-                pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold),
-            cellStyle: const pw.TextStyle(fontSize: 8),
-            headers: ['Station', 'Type', 'Xs, Ys, Zs (m)', 'G0 (°)', 'RMS XY', 'Statut'],
-            data: stationReport.stations
-                .map((s) => [
-                      s.stationName,
-                      s.stationType,
-                      '${s.x.toStringAsFixed(3)}, ${s.y.toStringAsFixed(3)}, ${s.z.toStringAsFixed(3)}',
-                      s.g0Deg.toStringAsFixed(4),
-                      '${s.rmsXyMm.toStringAsFixed(2)} mm',
-                      s.status,
-                    ])
-                .toList(),
-          ),
+          ..._buildStationDetailsWidgets(stationReport),
+          ..._buildDeviceChecksWidgets(deviceChecks),
           pw.SizedBox(height: 14),
           pw.Text('2. Tableau récapitulatif des surfaces (Smart Room)',
               style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
@@ -865,6 +979,7 @@ class PdfReportGenerator {
     })> surveysData,
     required List<(ProjectPhotoDto, List<PhotoAnnotationItem>)> annotatedPhotos,
     required String outputPath,
+    List<DeviceCheckEntry> deviceChecks = const [],
   }) async {
     final theme = await _loadUnicodeTheme();
     final doc = pw.Document(theme: theme);
@@ -1052,7 +1167,63 @@ class PdfReportGenerator {
                 ],
               ),
             ],
+            if (s.stationReport.stations.isNotEmpty) ...[
+              pw.SizedBox(height: 10),
+              ..._buildStationDetailsWidgets(s.stationReport),
+            ],
+            if (s.points.isNotEmpty) ...[
+              pw.SizedBox(height: 10),
+              pw.Text(
+                'Listing des points (${s.points.length})',
+                style:
+                    pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold),
+              ),
+              pw.SizedBox(height: 4),
+              pw.TableHelper.fromTextArray(
+                headerStyle:
+                    pw.TextStyle(fontSize: 7, fontWeight: pw.FontWeight.bold),
+                cellStyle: const pw.TextStyle(fontSize: 7),
+                headers: [
+                  'Pt',
+                  'X (m)',
+                  'Y (m)',
+                  'Z (m)',
+                  'Hz (${_angleHeader()})',
+                  'V (${_angleHeader()})',
+                  'Di (m)',
+                  'ht',
+                  'Code',
+                ],
+                data: s.points
+                    .map((p) => [
+                          p.pointNumber,
+                          p.x.toStringAsFixed(3),
+                          p.y.toStringAsFixed(3),
+                          p.z.toStringAsFixed(3),
+                          _fmtAngleRad(p.hzRad),
+                          _fmtAngleRad(p.vRad),
+                          p.slopeDist.toStringAsFixed(4),
+                          p.targetHeight.toStringAsFixed(2),
+                          p.code,
+                        ])
+                    .toList(),
+              ),
+            ],
           ],
+        ),
+      );
+    }
+
+    final completedChecks = deviceChecks.where((c) => c.isComplete).toList();
+    if (completedChecks.isNotEmpty) {
+      doc.addPage(
+        pw.Page(
+          pageFormat: PdfPageFormat.a4,
+          margin: const pw.EdgeInsets.all(24),
+          build: (_) => pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+            children: _buildDeviceChecksWidgets(completedChecks),
+          ),
         ),
       );
     }
@@ -1061,7 +1232,8 @@ class PdfReportGenerator {
     for (final (ph, anns) in annotatedPhotos) {
       final f = File(ph.filePath);
       if (!await f.exists()) continue;
-      final img = pw.MemoryImage(await f.readAsBytes());
+      final img = _tryMemoryImage(await f.readAsBytes());
+      if (img == null) continue;
       doc.addPage(
         pw.Page(
           pageFormat: PdfPageFormat.a4,

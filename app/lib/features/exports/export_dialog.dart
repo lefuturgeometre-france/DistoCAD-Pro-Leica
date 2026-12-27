@@ -230,6 +230,7 @@ class _ExportDialogState extends State<ExportDialog> {
           photos: widget.controller.photos,
           outputPath: tmpPath,
           stationReport: stationReport,
+          deviceChecks: widget.controller.deviceCheckResults,
         ),
       );
       if (saved != null) setState(() => _statusMsg = 'Rapport PDF généré : $saved');

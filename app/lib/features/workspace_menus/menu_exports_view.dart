@@ -127,6 +127,7 @@ class _MenuExportsViewState extends State<MenuExportsView> {
         photos: widget.controller.photos,
         outputPath: tmpPath,
         stationReport: rep,
+        deviceChecks: widget.controller.deviceCheckResults,
       ),
     );
     if (saved != null && mounted) {
@@ -220,6 +221,7 @@ class _MenuExportsViewState extends State<MenuExportsView> {
         stationReport: rep,
         roomsWithMetrics: pairs,
         outputPath: tmpPath,
+        deviceChecks: widget.controller.deviceCheckResults,
       ),
     );
     if (saved != null && mounted) {
@@ -285,6 +287,7 @@ class _MenuExportsViewState extends State<MenuExportsView> {
         surveysData: surveysData,
         annotatedPhotos: annotatedPhotos,
         outputPath: tmpPath,
+        deviceChecks: widget.controller.deviceCheckResults,
       ),
     );
     if (saved != null && mounted) {

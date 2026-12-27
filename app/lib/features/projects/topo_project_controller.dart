@@ -139,7 +139,61 @@ class TopoProjectController extends ChangeNotifier {
 
   void setDeviceCheckResults(List<DeviceCheckEntry> entries) {
     _deviceCheckResults = List<DeviceCheckEntry>.from(entries);
+    _saveDeviceChecks();
     notifyListeners();
+  }
+
+  Future<void> _saveDeviceChecks() async {
+    final survey = _activeSurvey;
+    if (survey == null || _appSupportPath.isEmpty) return;
+    try {
+      final f = File(
+        '$_appSupportPath${Platform.pathSeparator}device_checks_${survey.id}.json',
+      );
+      final payload = _deviceCheckResults
+          .map((e) => {
+                'label': e.label,
+                'hz1Deg': e.hz1Deg,
+                'v1Deg': e.v1Deg,
+                'di1M': e.di1M,
+                'hz2Deg': e.hz2Deg,
+                'v2Deg': e.v2Deg,
+                'di2M': e.di2M,
+              })
+          .toList();
+      await f.writeAsString(jsonEncode(payload));
+    } catch (_) {}
+  }
+
+  Future<void> _loadDeviceChecks() async {
+    final survey = _activeSurvey;
+    if (survey == null || _appSupportPath.isEmpty) {
+      _deviceCheckResults = [];
+      return;
+    }
+    try {
+      final f = File(
+        '$_appSupportPath${Platform.pathSeparator}device_checks_${survey.id}.json',
+      );
+      if (!await f.exists()) {
+        _deviceCheckResults = [];
+        return;
+      }
+      final list = jsonDecode(await f.readAsString()) as List<dynamic>;
+      _deviceCheckResults = list.whereType<Map<String, dynamic>>().map((m) {
+        return DeviceCheckEntry(
+          label: m['label'] as String? ?? 'Cible',
+          hz1Deg: (m['hz1Deg'] as num?)?.toDouble(),
+          v1Deg: (m['v1Deg'] as num?)?.toDouble(),
+          di1M: (m['di1M'] as num?)?.toDouble(),
+          hz2Deg: (m['hz2Deg'] as num?)?.toDouble(),
+          v2Deg: (m['v2Deg'] as num?)?.toDouble(),
+          di2M: (m['di2M'] as num?)?.toDouble(),
+        );
+      }).toList();
+    } catch (_) {
+      _deviceCheckResults = [];
+    }
   }
 
   bool get initialized => _initialized;
@@ -634,6 +688,7 @@ class TopoProjectController extends ChangeNotifier {
     _cadScene = await rust_api.buildSurveyCadScene(surveyId: survey.id);
     _nextPointNumber = await rust_api.getNextPointNumber(surveyId: survey.id);
     _facades = await rust_api.listSurveyFacades(surveyId: survey.id);
+    await _loadDeviceChecks();
     if (_activeFacade != null) {
       _activeFacade =
           _facades.where((f) => f.id == _activeFacade!.id).firstOrNull;
