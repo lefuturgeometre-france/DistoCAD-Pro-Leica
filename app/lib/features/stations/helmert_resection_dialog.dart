@@ -13,6 +13,50 @@ import '../hardware/disto_hardware_service.dart';
 import '../projects/topo_project_controller.dart';
 import '../settings/settings_service.dart';
 
+class _FaceShot {
+  final double hzDeg;
+  final double vDeg;
+  final double diM;
+
+  const _FaceShot({
+    required this.hzDeg,
+    required this.vDeg,
+    required this.diM,
+  });
+}
+
+class _DoubleFaceMean {
+  final double hzDeg;
+  final double vDeg;
+  final double diM;
+  final double twoCMgon;
+  final double deltaDiMm;
+
+  const _DoubleFaceMean({
+    required this.hzDeg,
+    required this.vDeg,
+    required this.diM,
+    required this.twoCMgon,
+    required this.deltaDiMm,
+  });
+}
+
+_DoubleFaceMean _computeDoubleFaceMean(_FaceShot f1, _FaceShot f2) {
+  final hz2Equiv = (((f2.hzDeg - 180.0) % 360.0) + 360.0) % 360.0;
+  final diffDeg = ((hz2Equiv - f1.hzDeg + 540.0) % 360.0) - 180.0;
+  final hzMean = (((f1.hzDeg + diffDeg / 2.0) % 360.0) + 360.0) % 360.0;
+  final v2Equiv = f2.vDeg > 180.0 ? (360.0 - f2.vDeg) : f2.vDeg;
+  final vMean = (f1.vDeg + v2Equiv) / 2.0;
+  final diMean = (f1.diM + f2.diM) / 2.0;
+  return _DoubleFaceMean(
+    hzDeg: hzMean,
+    vDeg: vMean,
+    diM: diMean,
+    twoCMgon: diffDeg * 1000.0 / 0.9,
+    deltaDiMm: (f2.diM - f1.diM) * 1000.0,
+  );
+}
+
 class _SavedSightingData {
   String hzText;
   String vText;
@@ -20,7 +64,11 @@ class _SavedSightingData {
   String htText;
   bool measured;
   String? matchedLabel;
-  int? manualPointId;
+  String? manualTargetKey;
+  _FaceShot? f1Shot;
+  _FaceShot? f2Shot;
+  double? twoCMgon;
+  double? deltaDiMm;
 
   _SavedSightingData({
     required this.hzText,
@@ -29,7 +77,11 @@ class _SavedSightingData {
     required this.htText,
     this.measured = false,
     this.matchedLabel,
-    this.manualPointId,
+    this.manualTargetKey,
+    this.f1Shot,
+    this.f2Shot,
+    this.twoCMgon,
+    this.deltaDiMm,
   });
 }
 
@@ -38,7 +90,9 @@ class _FreeStationDraft {
   String hiText;
   String tolCmText;
   bool manualMode;
+  bool doubleFaceMode;
   int nextAutoFillIdx;
+  int nextAutoFace;
   List<_SavedSightingData> sightings;
 
   _FreeStationDraft({
@@ -46,7 +100,9 @@ class _FreeStationDraft {
     required this.hiText,
     required this.tolCmText,
     this.manualMode = false,
+    this.doubleFaceMode = false,
     this.nextAutoFillIdx = 0,
+    this.nextAutoFace = 1,
     required this.sightings,
   });
 }
@@ -58,7 +114,11 @@ class _AutoSightingRow {
   final TextEditingController htCtrl;
   bool measured = false;
   String? matchedLabel;
-  int? manualPointId;
+  String? manualTargetKey;
+  _FaceShot? f1Shot;
+  _FaceShot? f2Shot;
+  double? twoCMgon;
+  double? deltaDiMm;
 
   _AutoSightingRow({
     String hz = '0.000',
@@ -67,7 +127,11 @@ class _AutoSightingRow {
     String? ht,
     this.measured = false,
     this.matchedLabel,
-    this.manualPointId,
+    this.manualTargetKey,
+    this.f1Shot,
+    this.f2Shot,
+    this.twoCMgon,
+    this.deltaDiMm,
   })  : hzCtrl = TextEditingController(text: hz),
         vCtrl = TextEditingController(text: v),
         diCtrl = TextEditingController(text: di),
@@ -106,10 +170,16 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
 
   // Mode A: Return to existing station
   StationDto? _modeAStation;
-  MeasuredPointDto? _modeARefPoint;
+  String? _modeATargetKey;
   final _modeAHzCtrl = TextEditingController();
   final _modeAVCtrl = TextEditingController();
   final _modeADiCtrl = TextEditingController(text: '5.0000');
+  bool _modeADoubleFace = false;
+  _FaceShot? _modeAF1;
+  _FaceShot? _modeAF2;
+  int _modeAPendingFace = 1;
+  double? _modeA2cMgon;
+  double? _modeADeltaDiMm;
   double? _modeANewG0Rad;
   double? _modeADeltaG0Deg;
   double? _modeADeltaDistMm;
@@ -120,8 +190,11 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
   late final TextEditingController _tolCmCtrl;
   final List<_AutoSightingRow> _sightings = [];
   bool _manualMode = false;
+  bool _doubleFaceMode = false;
   int _nextAutoFillIdx = 0;
+  int _nextAutoFace = 1;
   int? _pendingShotRowIdx;
+  int? _pendingShotFace;
   HelmertResult? _helmertResult;
   String? _calcError;
 
@@ -137,10 +210,20 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
     _tabCtrl = TabController(length: 2, vsync: this);
     _modeAStation = widget.controller.activeStation ??
         widget.controller.stations.firstOrNull;
-    _modeARefPoint = widget.controller.points
+    final defaultRefPt = widget.controller.points
             .where((p) => p.isReferencePoint)
             .firstOrNull ??
         widget.controller.points.firstOrNull;
+    if (defaultRefPt != null) {
+      _modeATargetKey = 'P:${defaultRefPt.observationId}';
+    } else {
+      final otherSt = widget.controller.stations
+          .where((s) => s.id != _modeAStation?.id)
+          .firstOrNull;
+      if (otherSt != null) {
+        _modeATargetKey = 'S:${otherSt.id}';
+      }
+    }
     _modeAHzCtrl.text = _degToDisplay(0.0).toStringAsFixed(3);
     _modeAVCtrl.text = _degToDisplay(90.0).toStringAsFixed(3);
 
@@ -151,7 +234,9 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
       _hiCtrl = TextEditingController(text: draft.hiText);
       _tolCmCtrl = TextEditingController(text: draft.tolCmText);
       _manualMode = draft.manualMode;
+      _doubleFaceMode = draft.doubleFaceMode;
       _nextAutoFillIdx = draft.nextAutoFillIdx % draft.sightings.length;
+      _nextAutoFace = draft.nextAutoFace;
       for (final s in draft.sightings) {
         _sightings.add(_AutoSightingRow(
           hz: s.hzText,
@@ -160,7 +245,11 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
           ht: s.htText,
           measured: s.measured,
           matchedLabel: s.matchedLabel,
-          manualPointId: s.manualPointId,
+          manualTargetKey: s.manualTargetKey,
+          f1Shot: s.f1Shot,
+          f2Shot: s.f2Shot,
+          twoCMgon: s.twoCMgon,
+          deltaDiMm: s.deltaDiMm,
         ));
       }
     } else {
@@ -187,7 +276,9 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
       hiText: _hiCtrl.text,
       tolCmText: _tolCmCtrl.text,
       manualMode: _manualMode,
+      doubleFaceMode: _doubleFaceMode,
       nextAutoFillIdx: _nextAutoFillIdx,
+      nextAutoFace: _nextAutoFace,
       sightings: _sightings
           .map((s) => _SavedSightingData(
                 hzText: s.hzCtrl.text,
@@ -196,26 +287,162 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
                 htText: s.htCtrl.text,
                 measured: s.measured,
                 matchedLabel: s.matchedLabel,
-                manualPointId: s.manualPointId,
+                manualTargetKey: s.manualTargetKey,
+                f1Shot: s.f1Shot,
+                f2Shot: s.f2Shot,
+                twoCMgon: s.twoCMgon,
+                deltaDiMm: s.deltaDiMm,
               ))
           .toList(),
     );
   }
 
+  ({String label, double x, double y, double z, double ht})? _resolveTargetKey(
+      String? key) {
+    if (key == null) return null;
+    if (key.startsWith('P:')) {
+      final id = int.tryParse(key.substring(2));
+      final pt = widget.controller.points
+          .where((p) => p.observationId.toInt() == id)
+          .firstOrNull;
+      if (pt == null) return null;
+      return (
+        label: pt.pointNumber,
+        x: pt.x,
+        y: pt.y,
+        z: pt.z,
+        ht: pt.targetHeight,
+      );
+    }
+    if (key.startsWith('S:')) {
+      final id = int.tryParse(key.substring(2));
+      final st = widget.controller.stations
+          .where((s) => s.id.toInt() == id)
+          .firstOrNull;
+      if (st == null) return null;
+      return (
+        label: 'Station ${st.name}',
+        x: st.x,
+        y: st.y,
+        z: st.z,
+        ht: 0.0,
+      );
+    }
+    return null;
+  }
+
+  void _applyModeAMeasurementValues(double hzDeg, double vDeg, double diM) {
+    final st = _modeAStation;
+    final ref = _resolveTargetKey(_modeATargetKey);
+    if (st == null || ref == null) return;
+    _modeAHzCtrl.text = _degToDisplay(hzDeg).toStringAsFixed(3);
+    _modeAVCtrl.text = _degToDisplay(vDeg).toStringAsFixed(3);
+    _modeADiCtrl.text = diM.toStringAsFixed(4);
+
+    final dx = ref.x - st.x;
+    final dy = ref.y - st.y;
+    final theoDist = math.sqrt(dx * dx + dy * dy);
+    final measDh = diM * math.sin(vDeg * math.pi / 180.0);
+    final theoBearing = math.atan2(dx, dy);
+    var newG0 = theoBearing - (hzDeg * math.pi / 180.0);
+    while (newG0 < 0) {
+      newG0 += 2 * math.pi;
+    }
+    var deltaDeg = (newG0 - st.g0Orientation) * 180.0 / math.pi;
+    while (deltaDeg > 180) {
+      deltaDeg -= 360;
+    }
+    while (deltaDeg < -180) {
+      deltaDeg += 360;
+    }
+
+    setState(() {
+      _modeANewG0Rad = newG0;
+      _modeADeltaG0Deg = deltaDeg;
+      _modeADeltaDistMm = (measDh - theoDist) * 1000.0;
+    });
+  }
+
+  void _applyRowShot(int idx, int face, RawDistoMeasurement m) {
+    final row = _sightings[idx];
+    final shot = _FaceShot(hzDeg: m.hzDeg, vDeg: m.vDeg, diM: m.slopeDistM);
+    if (!_doubleFaceMode) {
+      row.hzCtrl.text = _degToDisplay(m.hzDeg).toStringAsFixed(3);
+      row.vCtrl.text = _degToDisplay(m.vDeg).toStringAsFixed(3);
+      row.diCtrl.text = m.slopeDistM.toStringAsFixed(4);
+      row.f1Shot = shot;
+      row.f2Shot = null;
+      row.twoCMgon = null;
+      row.deltaDiMm = null;
+      row.measured = true;
+      _nextAutoFillIdx = (idx + 1) % _sightings.length;
+      _nextAutoFace = 1;
+      return;
+    }
+
+    if (face == 1) {
+      row.f1Shot = shot;
+      if (row.f2Shot == null) {
+        row.hzCtrl.text = _degToDisplay(m.hzDeg).toStringAsFixed(3);
+        row.vCtrl.text = _degToDisplay(m.vDeg).toStringAsFixed(3);
+        row.diCtrl.text = m.slopeDistM.toStringAsFixed(4);
+      }
+      _nextAutoFillIdx = idx;
+      _nextAutoFace = 2;
+    } else {
+      row.f2Shot = shot;
+      if (row.f1Shot != null) {
+        final mean = _computeDoubleFaceMean(row.f1Shot!, row.f2Shot!);
+        row.hzCtrl.text = _degToDisplay(mean.hzDeg).toStringAsFixed(3);
+        row.vCtrl.text = _degToDisplay(mean.vDeg).toStringAsFixed(3);
+        row.diCtrl.text = mean.diM.toStringAsFixed(4);
+        row.twoCMgon = mean.twoCMgon;
+        row.deltaDiMm = mean.deltaDiMm;
+        row.measured = true;
+      }
+      _nextAutoFillIdx = (idx + 1) % _sightings.length;
+      _nextAutoFace = 1;
+    }
+  }
+
   void _onDistoMeasurement(RawDistoMeasurement m) {
-    if (!mounted || _tabCtrl.index != 1 || _sightings.isEmpty) return;
+    if (!mounted) return;
+    if (_tabCtrl.index == 0) {
+      if (_modeADoubleFace) {
+        final shot = _FaceShot(hzDeg: m.hzDeg, vDeg: m.vDeg, diM: m.slopeDistM);
+        setState(() {
+          if (_modeAPendingFace == 1) {
+            _modeAF1 = shot;
+            _modeAPendingFace = 2;
+            if (_modeAF2 == null) {
+              _applyModeAMeasurementValues(m.hzDeg, m.vDeg, m.slopeDistM);
+            }
+          } else {
+            _modeAF2 = shot;
+            _modeAPendingFace = 1;
+          }
+          if (_modeAF1 != null && _modeAF2 != null) {
+            final mean = _computeDoubleFaceMean(_modeAF1!, _modeAF2!);
+            _modeA2cMgon = mean.twoCMgon;
+            _modeADeltaDiMm = mean.deltaDiMm;
+            _applyModeAMeasurementValues(mean.hzDeg, mean.vDeg, mean.diM);
+          }
+        });
+      } else {
+        _applyModeAMeasurementValues(m.hzDeg, m.vDeg, m.slopeDistM);
+      }
+      return;
+    }
+    if (_tabCtrl.index != 1 || _sightings.isEmpty) return;
     final targetIdx = (_pendingShotRowIdx != null &&
             _pendingShotRowIdx! < _sightings.length)
         ? _pendingShotRowIdx!
         : (_nextAutoFillIdx % _sightings.length);
+    final targetFace = _pendingShotFace ?? _nextAutoFace;
     _pendingShotRowIdx = null;
-    final row = _sightings[targetIdx];
+    _pendingShotFace = null;
     setState(() {
-      row.hzCtrl.text = _degToDisplay(m.hzDeg).toStringAsFixed(3);
-      row.vCtrl.text = _degToDisplay(m.vDeg).toStringAsFixed(3);
-      row.diCtrl.text = m.slopeDistM.toStringAsFixed(4);
-      row.measured = true;
-      _nextAutoFillIdx = (targetIdx + 1) % _sightings.length;
+      _applyRowShot(targetIdx, targetFace, m);
     });
     _saveDraft();
   }
@@ -240,42 +467,48 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
   double _parse(TextEditingController c, double fallback) =>
       double.tryParse(c.text.replaceAll(',', '.')) ?? fallback;
 
-  Future<void> _measureModeA() async {
+  Future<void> _measureModeA({int? face}) async {
     final st = _modeAStation;
-    final ref = _modeARefPoint;
+    final ref = _resolveTargetKey(_modeATargetKey);
     if (st == null || ref == null) return;
+    final targetFace = face ?? _modeAPendingFace;
     try {
-      final m = await widget.hardware.measureManual(
-        hzDeg: _displayToDeg(_parse(_modeAHzCtrl, 0.0)),
-        vDeg: _displayToDeg(_parse(_modeAVCtrl, _degToDisplay(90.0))),
-        slopeDistM: _parse(_modeADiCtrl, 5.0),
-      );
-      _modeAHzCtrl.text = _degToDisplay(m.hzDeg).toStringAsFixed(3);
-      _modeAVCtrl.text = _degToDisplay(m.vDeg).toStringAsFixed(3);
-      _modeADiCtrl.text = m.slopeDistM.toStringAsFixed(4);
-
-      final dx = ref.x - st.x;
-      final dy = ref.y - st.y;
-      final theoDist = math.sqrt(dx * dx + dy * dy);
-      final measDh = m.slopeDistM * math.sin(m.vDeg * math.pi / 180.0);
-      final theoBearing = math.atan2(dx, dy);
-      var newG0 = theoBearing - (m.hzDeg * math.pi / 180.0);
-      while (newG0 < 0) {
-        newG0 += 2 * math.pi;
+      if (widget.hardware.isSimulated) {
+        final baseHzDeg = _displayToDeg(_parse(_modeAHzCtrl, 0.0));
+        final simHzDeg = (face == 2) ? (baseHzDeg + 180.0) % 360.0 : baseHzDeg;
+        final m = await widget.hardware.measureManual(
+          hzDeg: simHzDeg,
+          vDeg: _displayToDeg(_parse(_modeAVCtrl, _degToDisplay(90.0))),
+          slopeDistM: _parse(_modeADiCtrl, 5.0),
+        );
+        if (!mounted) return;
+        if (_modeADoubleFace) {
+          final shot = _FaceShot(hzDeg: m.hzDeg, vDeg: m.vDeg, diM: m.slopeDistM);
+          setState(() {
+            if (targetFace == 1) {
+              _modeAF1 = shot;
+              _modeAPendingFace = 2;
+              if (_modeAF2 == null) {
+                _applyModeAMeasurementValues(m.hzDeg, m.vDeg, m.slopeDistM);
+              }
+            } else {
+              _modeAF2 = shot;
+              _modeAPendingFace = 1;
+            }
+            if (_modeAF1 != null && _modeAF2 != null) {
+              final mean = _computeDoubleFaceMean(_modeAF1!, _modeAF2!);
+              _modeA2cMgon = mean.twoCMgon;
+              _modeADeltaDiMm = mean.deltaDiMm;
+              _applyModeAMeasurementValues(mean.hzDeg, mean.vDeg, mean.diM);
+            }
+          });
+        } else {
+          _applyModeAMeasurementValues(m.hzDeg, m.vDeg, m.slopeDistM);
+        }
+      } else {
+        setState(() => _modeAPendingFace = targetFace);
+        await widget.hardware.triggerSingleMeasurement();
       }
-      var deltaDeg = (newG0 - st.g0Orientation) * 180.0 / math.pi;
-      while (deltaDeg > 180) {
-        deltaDeg -= 360;
-      }
-      while (deltaDeg < -180) {
-        deltaDeg += 360;
-      }
-
-      setState(() {
-        _modeANewG0Rad = newG0;
-        _modeADeltaG0Deg = deltaDeg;
-        _modeADeltaDistMm = (measDh - theoDist) * 1000.0;
-      });
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -311,30 +544,34 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
     if (mounted) Navigator.pop(context);
   }
 
-  Future<void> _measureSighting(int idx) async {
+  Future<void> _measureSighting(int idx, {int? face}) async {
     final row = _sightings[idx];
+    final targetFace = face ?? (_doubleFaceMode ? _nextAutoFace : 1);
     try {
       if (widget.hardware.isSimulated) {
+        final baseHzDeg = _displayToDeg(_parse(row.hzCtrl, 0.0));
+        final simHzDeg =
+            (_doubleFaceMode && targetFace == 2) ? (baseHzDeg + 180.0) % 360.0 : baseHzDeg;
         final m = await widget.hardware.measureManual(
-          hzDeg: _displayToDeg(_parse(row.hzCtrl, 0.0)),
+          hzDeg: simHzDeg,
           vDeg: _displayToDeg(_parse(row.vCtrl, _degToDisplay(90.0))),
           slopeDistM: _parse(row.diCtrl, 5.0),
         );
         if (!mounted) return;
         setState(() {
-          row.hzCtrl.text = _degToDisplay(m.hzDeg).toStringAsFixed(3);
-          row.vCtrl.text = _degToDisplay(m.vDeg).toStringAsFixed(3);
-          row.diCtrl.text = m.slopeDistM.toStringAsFixed(4);
-          row.measured = true;
-          _nextAutoFillIdx = (idx + 1) % _sightings.length;
+          _applyRowShot(idx, targetFace, m);
         });
         _saveDraft();
       } else {
-        setState(() => _pendingShotRowIdx = idx);
+        setState(() {
+          _pendingShotRowIdx = idx;
+          _pendingShotFace = targetFace;
+        });
         await widget.hardware.triggerSingleMeasurement();
       }
     } catch (e) {
       _pendingShotRowIdx = null;
+      _pendingShotFace = null;
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
@@ -344,21 +581,18 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
 
   Future<void> _runFreeStationCalc() async {
     if (_manualMode) {
-      final pts = widget.controller.points;
       final refs = <HelmertReferenceInput>[];
       for (var i = 0; i < _sightings.length; i++) {
         final r = _sightings[i];
-        if (!r.measured || r.manualPointId == null) continue;
-        final pt = pts
-            .where((p) => p.observationId.toInt() == r.manualPointId)
-            .firstOrNull;
-        if (pt == null) continue;
-        r.matchedLabel = pt.pointNumber;
+        if (!r.measured || r.manualTargetKey == null) continue;
+        final target = _resolveTargetKey(r.manualTargetKey);
+        if (target == null) continue;
+        r.matchedLabel = target.label;
         refs.add(HelmertReferenceInput(
-          label: pt.pointNumber,
-          knownX: pt.x,
-          knownY: pt.y,
-          knownZ: pt.z,
+          label: target.label,
+          knownX: target.x,
+          knownY: target.y,
+          knownZ: target.z,
           hzRad: _displayToRad(_parse(r.hzCtrl, 0.0)),
           vRad: _displayToRad(_parse(r.vCtrl, _degToDisplay(90.0))),
           slopeDist: _parse(r.diCtrl, 1.0),
@@ -555,32 +789,70 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
                           },
                         ),
                         const SizedBox(height: 10),
-                        DropdownButtonFormField<int>(
+                        DropdownButtonFormField<String>(
                           isExpanded: true,
-                          initialValue: _modeARefPoint?.observationId.toInt(),
+                          initialValue: _resolveTargetKey(_modeATargetKey) != null
+                              ? _modeATargetKey
+                              : null,
                           decoration: const InputDecoration(
-                            labelText: 'Point de référence connu visé',
+                            labelText: 'Cible connue visée (Point ou Station)',
                           ),
-                          items: points
-                              .map(
-                                (p) => DropdownMenuItem<int>(
-                                  value: p.observationId.toInt(),
-                                  child: Text(
-                                    '${p.pointNumber} ${p.isReferencePoint ? "(Repère)" : ""} • (${p.x.toStringAsFixed(2)}, ${p.y.toStringAsFixed(2)})',
-                                    overflow: TextOverflow.ellipsis,
+                          items: [
+                            ...stations
+                                .where((s) => s.id != _modeAStation?.id)
+                                .map(
+                                  (s) => DropdownMenuItem<String>(
+                                    value: 'S:${s.id}',
+                                    child: Text(
+                                      'Station ${s.name} • (${s.x.toStringAsFixed(2)}, ${s.y.toStringAsFixed(2)})',
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
                                   ),
                                 ),
-                              )
-                              .toList(),
-                          onChanged: (id) {
+                            ...points.map(
+                              (p) => DropdownMenuItem<String>(
+                                value: 'P:${p.observationId}',
+                                child: Text(
+                                  '${p.pointNumber} ${p.isReferencePoint ? "(Repère)" : ""} • (${p.x.toStringAsFixed(2)}, ${p.y.toStringAsFixed(2)})',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ),
+                          ],
+                          onChanged: (key) {
                             setState(() {
-                              _modeARefPoint = points
-                                  .where((p) => p.observationId.toInt() == id)
-                                  .firstOrNull;
+                              _modeATargetKey = key;
                             });
                           },
                         ),
-                        const SizedBox(height: 10),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            FilterChip(
+                              label: const Text('Double retournement (F1+F2)'),
+                              selected: _modeADoubleFace,
+                              onSelected: (v) => setState(() {
+                                _modeADoubleFace = v;
+                                _modeAF1 = null;
+                                _modeAF2 = null;
+                                _modeAPendingFace = 1;
+                                _modeA2cMgon = null;
+                                _modeADeltaDiMm = null;
+                              }),
+                            ),
+                            if (_modeADoubleFace && _modeA2cMgon != null) ...[
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  '2c: ${_modeA2cMgon!.toStringAsFixed(1)} mgon • ΔDi: ${_modeADeltaDiMm!.toStringAsFixed(1)} mm',
+                                  style: const TextStyle(fontSize: 11),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 8),
                         Row(
                           children: [
                             Expanded(
@@ -609,11 +881,46 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
                           ],
                         ),
                         const SizedBox(height: 8),
-                        FilledButton.tonalIcon(
-                          onPressed: _measureModeA,
-                          icon: const Icon(Icons.radar, size: 16),
-                          label: const Text('Mesurer référence'),
-                        ),
+                        if (!_modeADoubleFace)
+                          FilledButton.tonalIcon(
+                            onPressed: () => _measureModeA(),
+                            icon: const Icon(Icons.radar, size: 16),
+                            label: const Text('Mesurer référence'),
+                          )
+                        else
+                          Row(
+                            children: [
+                              Expanded(
+                                child: FilledButton.tonalIcon(
+                                  onPressed: () => _measureModeA(face: 1),
+                                  icon: Icon(
+                                    _modeAF1 != null
+                                        ? Icons.check_circle
+                                        : Icons.radar,
+                                    size: 16,
+                                    color:
+                                        _modeAF1 != null ? Colors.green : null,
+                                  ),
+                                  label: const Text('Mesurer F1 (CG)'),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: FilledButton.tonalIcon(
+                                  onPressed: () => _measureModeA(face: 2),
+                                  icon: Icon(
+                                    _modeAF2 != null
+                                        ? Icons.check_circle
+                                        : Icons.flip_camera_android,
+                                    size: 16,
+                                    color:
+                                        _modeAF2 != null ? Colors.green : null,
+                                  ),
+                                  label: const Text('Mesurer F2 (CD)'),
+                                ),
+                              ),
+                            ],
+                          ),
                         const SizedBox(height: 14),
                         if (_modeANewG0Rad != null)
                           Card(
@@ -711,11 +1018,24 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
                               onSelectionChanged: (s) =>
                                   setState(() => _manualMode = s.first),
                             ),
+                            FilterChip(
+                              label: const Text('Double retournement (F1+F2)'),
+                              selected: _doubleFaceMode,
+                              onSelected: (v) {
+                                setState(() {
+                                  _doubleFaceMode = v;
+                                  _nextAutoFace = 1;
+                                });
+                                _saveDraft();
+                              },
+                            ),
                           ],
                         ),
                         const SizedBox(height: 6),
                         Text(
-                          'Prochaine visée DISTO : Visée ${(_nextAutoFillIdx % _sightings.length) + 1} (remplissage en boucle 1→${_sightings.length})',
+                          _doubleFaceMode
+                              ? 'Prochaine visée DISTO : Visée ${(_nextAutoFillIdx % _sightings.length) + 1} • Face $_nextAutoFace (${_nextAutoFace == 1 ? "CG" : "CD"})'
+                              : 'Prochaine visée DISTO : Visée ${(_nextAutoFillIdx % _sightings.length) + 1} (remplissage en boucle 1→${_sightings.length})',
                           style: const TextStyle(
                               fontSize: 11, color: Colors.cyanAccent),
                         ),
@@ -772,58 +1092,120 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
                                           icon: const Icon(Icons.delete_outline,
                                               size: 18, color: Colors.redAccent),
                                         ),
-                                      FilledButton.tonalIcon(
-                                        style: FilledButton.styleFrom(
-                                          visualDensity: VisualDensity.compact,
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 10),
+                                      if (!_doubleFaceMode)
+                                        FilledButton.tonalIcon(
+                                          style: FilledButton.styleFrom(
+                                            visualDensity: VisualDensity.compact,
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 10),
+                                          ),
+                                          onPressed: () => _measureSighting(idx),
+                                          icon: Icon(
+                                            r.measured
+                                                ? Icons.check_circle
+                                                : Icons.radar,
+                                            size: 16,
+                                            color: r.measured
+                                                ? Colors.green
+                                                : null,
+                                          ),
+                                          label: const Text('Mesurer'),
+                                        )
+                                      else ...[
+                                        FilledButton.tonalIcon(
+                                          style: FilledButton.styleFrom(
+                                            visualDensity: VisualDensity.compact,
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 8),
+                                          ),
+                                          onPressed: () =>
+                                              _measureSighting(idx, face: 1),
+                                          icon: Icon(
+                                            r.f1Shot != null
+                                                ? Icons.check_circle
+                                                : Icons.radar,
+                                            size: 14,
+                                            color: r.f1Shot != null
+                                                ? Colors.green
+                                                : null,
+                                          ),
+                                          label: const Text('F1'),
                                         ),
-                                        onPressed: () => _measureSighting(idx),
-                                        icon: Icon(
-                                          r.measured
-                                              ? Icons.check_circle
-                                              : Icons.radar,
-                                          size: 16,
-                                          color:
-                                              r.measured ? Colors.green : null,
+                                        const SizedBox(width: 4),
+                                        FilledButton.tonalIcon(
+                                          style: FilledButton.styleFrom(
+                                            visualDensity: VisualDensity.compact,
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 8),
+                                          ),
+                                          onPressed: () =>
+                                              _measureSighting(idx, face: 2),
+                                          icon: Icon(
+                                            r.f2Shot != null
+                                                ? Icons.check_circle
+                                                : Icons.flip_camera_android,
+                                            size: 14,
+                                            color: r.f2Shot != null
+                                                ? Colors.green
+                                                : null,
+                                          ),
+                                          label: const Text('F2'),
                                         ),
-                                        label: const Text('Mesurer'),
-                                      ),
+                                      ],
                                     ],
                                   ),
+                                  if (_doubleFaceMode && r.twoCMgon != null)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 4),
+                                      child: Text(
+                                        'Moyenne F1/F2 • 2c: ${r.twoCMgon!.toStringAsFixed(1)} mgon • ΔDi: ${r.deltaDiMm!.toStringAsFixed(1)} mm',
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          color: Colors.greenAccent,
+                                        ),
+                                      ),
+                                    ),
                                   if (_manualMode) ...[
                                     const SizedBox(height: 6),
-                                    DropdownButtonFormField<int>(
+                                    DropdownButtonFormField<String>(
                                       isExpanded: true,
-                                      initialValue: points.any((p) =>
-                                              p.observationId.toInt() ==
-                                              r.manualPointId)
-                                          ? r.manualPointId
-                                          : null,
+                                      initialValue:
+                                          _resolveTargetKey(r.manualTargetKey) !=
+                                                  null
+                                              ? r.manualTargetKey
+                                              : null,
                                       decoration: const InputDecoration(
-                                        labelText: 'Point de référence connu',
+                                        labelText:
+                                            'Point ou Station de référence connu',
                                         isDense: true,
                                       ),
-                                      items: points
-                                          .map((p) => DropdownMenuItem<int>(
-                                                value: p.observationId.toInt(),
-                                                child: Text(
-                                                  '${p.pointNumber}${p.isReferencePoint ? " ★" : ""} (${p.x.toStringAsFixed(2)}, ${p.y.toStringAsFixed(2)})',
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                ),
-                                              ))
-                                          .toList(),
+                                      items: [
+                                        ...stations.map(
+                                          (s) => DropdownMenuItem<String>(
+                                            value: 'S:${s.id}',
+                                            child: Text(
+                                              'Station ${s.name} (${s.x.toStringAsFixed(2)}, ${s.y.toStringAsFixed(2)})',
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                        ),
+                                        ...points.map(
+                                          (p) => DropdownMenuItem<String>(
+                                            value: 'P:${p.observationId}',
+                                            child: Text(
+                                              '${p.pointNumber}${p.isReferencePoint ? " ★" : ""} (${p.x.toStringAsFixed(2)}, ${p.y.toStringAsFixed(2)})',
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                       onChanged: (v) {
                                         setState(() {
-                                          r.manualPointId = v;
-                                          final pt = points
-                                              .where((p) =>
-                                                  p.observationId.toInt() == v)
-                                              .firstOrNull;
-                                          r.matchedLabel = pt?.pointNumber;
-                                          if (pt != null) {
-                                            r.htCtrl.text = pt.targetHeight
+                                          r.manualTargetKey = v;
+                                          final target = _resolveTargetKey(v);
+                                          r.matchedLabel = target?.label;
+                                          if (target != null) {
+                                            r.htCtrl.text = target.ht
                                                 .toStringAsFixed(2);
                                           }
                                         });

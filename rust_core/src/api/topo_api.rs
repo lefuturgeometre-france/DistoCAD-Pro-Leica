@@ -302,15 +302,16 @@ pub fn auto_match_survey_references(
     tolerance_m: f64,
 ) -> Result<AutoMatchResult, String> {
     let points = sqlite::list_survey_points(survey_id)?;
+    let stations = sqlite::list_survey_stations(survey_id)?;
     let ref_points: Vec<&MeasuredPointDto> =
         points.iter().filter(|p| p.is_reference_point).collect();
-    let pool: Vec<&MeasuredPointDto> = if ref_points.len() >= 3 {
+    let pool: Vec<&MeasuredPointDto> = if ref_points.len() + stations.len() >= 3 {
         ref_points
     } else {
         points.iter().collect()
     };
 
-    let candidates: Vec<AutoMatchCandidate> = pool
+    let mut candidates: Vec<AutoMatchCandidate> = pool
         .into_iter()
         .map(|p| AutoMatchCandidate {
             point_id: p.observation_id,
@@ -320,6 +321,16 @@ pub fn auto_match_survey_references(
             z: p.z,
         })
         .collect();
+
+    for st in stations {
+        candidates.push(AutoMatchCandidate {
+            point_id: -st.id,
+            point_number: format!("Station {}", st.name),
+            x: st.x,
+            y: st.y,
+            z: st.z,
+        });
+    }
 
     auto_match_references(&candidates, &sightings, instrument_height, tolerance_m)
 }
