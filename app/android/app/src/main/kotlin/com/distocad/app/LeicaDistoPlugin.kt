@@ -687,10 +687,20 @@ class LeicaDistoPlugin(
                             }, 150L)
                         } else if (isErr) {
                             ftaProbePending = false
-                            dst360Attached = false
-                            emitBleDbg("DST 360 non détecté (réponse FTA négative: $txt) -> Mode DISTO X4 seul actif.")
-                            emitTelemetry()
+                            emitBleDbg("Sonde FTA non concluante ($txt) -> test direct Mode P2P (raiseEvent 100)...")
+                            mainHandler.postDelayed({
+                                writeDistocom("raiseEvent 100\r\n")
+                            }, 150L)
                         }
+                    } else if (characteristic.uuid == DISTOCOM_TX_UUID && txt.contains("raiseEvent:")) {
+                        if (txt.contains("@E") || txt.contains("Err")) {
+                            dst360Attached = false
+                            emitBleDbg("DST 360 non détecté (raiseEvent refusé: $txt) -> Mode DISTO X4 seul actif.")
+                        } else {
+                            dst360Attached = true
+                            emitBleDbg("Mode P2P confirmé (DST 360 actif).")
+                        }
+                        emitTelemetry()
                     }
                     if (txt.contains("243")) {
                         emitEvent(

@@ -564,8 +564,23 @@ class LeicaDistoBridge : public std::enable_shared_from_this<LeicaDistoBridge> {
           self->WriteDistocomSync("raiseEvent 100\r\n");
         }).detach();
       } else {
+        // Certain X4 firmware revisions reply @E_NOT_AVAILABLE to getSoftwareVersion fta
+        // before P2P is started: probe directly with raiseEvent 100.
+        EmitBleDbg("Sonde FTA non concluante (" + text + ") -> test direct Mode P2P (raiseEvent 100)...");
+        auto self = shared_from_this();
+        std::thread([self]() {
+          SafeInitMta();
+          self->WriteDistocomSync("raiseEvent 100\r\n");
+        }).detach();
+      }
+      EmitTelemetry();
+    } else if (source == "DISTOCOM_TX" && text.find("raiseEvent:") != std::string::npos) {
+      if (text.find("@E") != std::string::npos || text.find("Err") != std::string::npos) {
         dst360_attached_ = false;
-        EmitBleDbg("DST 360 non détecté (réponse FTA négative) -> Mode DISTO X4 seul actif.");
+        EmitBleDbg("DST 360 non détecté (raiseEvent refusé: " + text + ") -> Mode DISTO X4 seul actif.");
+      } else {
+        dst360_attached_ = true;
+        EmitBleDbg("Mode P2P confirmé (DST 360 actif).");
       }
       EmitTelemetry();
     }
@@ -884,8 +899,6 @@ class LeicaDistoBridge : public std::enable_shared_from_this<LeicaDistoBridge> {
                 self->last_hz_deg_ = static_cast<double>(hz_rad) * kRadToDeg;
                 self->last_v_deg_ = static_cast<double>(ve_rad) * kRadToDeg;
                 self->inclination_status_ = static_cast<int>(incl_status);
-              }
-              if (std::isfinite(hz_rad) && std::abs(hz_rad) > 1e-4f) {
                 self->dst360_attached_ = true;
               }
               self->EmitBleDbg("IMU_P2P: Hz=" + std::to_string(self->last_hz_deg_) +
