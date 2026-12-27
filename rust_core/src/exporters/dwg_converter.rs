@@ -13,18 +13,16 @@ pub struct DwgConversionResult {
 
 fn map_libredwg_version(version: &str) -> &'static str {
     let up = version.trim().to_uppercase();
-    if up.contains("2000") || up == "R2000" || up == "AC1015" {
-        "r2000"
-    } else if up.contains("2004") || up == "R2004" || up == "AC1018" {
+    // LibreDWG 0.15's r2013/r2018 writers produce incomplete/unreadable DWGs in AutoCAD;
+    // r2000 is LibreDWG's stable DWG write format and is universally opened by AutoCAD.
+    if up.contains("2004") || up == "R2004" || up == "AC1018" {
         "r2004"
     } else if up.contains("2007") || up == "R2007" || up == "AC1021" {
         "r2007"
     } else if up.contains("2010") || up == "R2010" || up == "AC1024" {
         "r2010"
-    } else if up.contains("2013") || up == "R2013" || up == "AC1027" {
-        "r2013"
     } else {
-        "r2018"
+        "r2000"
     }
 }
 

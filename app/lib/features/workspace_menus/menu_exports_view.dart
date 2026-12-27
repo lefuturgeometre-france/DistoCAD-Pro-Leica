@@ -12,6 +12,7 @@ import '../../src/rust/db/models.dart';
 import '../../src/rust/db/sqlite.dart';
 import '../../src/rust/math/facade.dart';
 import '../../src/rust/math/smart_room.dart';
+import '../diagnostics/field_logbook_service.dart';
 import '../exports/export_dialog.dart';
 import '../exports/export_helper.dart';
 import '../exports/pdf_report_generator.dart';
@@ -33,6 +34,29 @@ class MenuExportsView extends StatefulWidget {
 class _MenuExportsViewState extends State<MenuExportsView> {
   int? _selectedFacadeId; // null = active facade; -1 = all facades batch
   String? _statusMsg;
+  bool _busy = false;
+  String? _busyLabel;
+
+  Future<void> _runExport(String label, Future<void> Function() task) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _busyLabel = label;
+      _statusMsg = null;
+    });
+    try {
+      await task();
+    } catch (e) {
+      if (mounted) setState(() => _statusMsg = 'Erreur ($label) : $e');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _busyLabel = null;
+        });
+      }
+    }
+  }
 
   Future<void> _exportAllFacadesDxf() async {
     final survey = widget.controller.activeSurvey;
@@ -222,6 +246,7 @@ class _MenuExportsViewState extends State<MenuExportsView> {
         roomsWithMetrics: pairs,
         outputPath: tmpPath,
         deviceChecks: widget.controller.deviceCheckResults,
+        logbookEntries: FieldLogbookService.instance.entries,
       ),
     );
     if (saved != null && mounted) {
@@ -288,6 +313,7 @@ class _MenuExportsViewState extends State<MenuExportsView> {
         annotatedPhotos: annotatedPhotos,
         outputPath: tmpPath,
         deviceChecks: widget.controller.deviceCheckResults,
+        logbookEntries: FieldLogbookService.instance.entries,
       ),
     );
     if (saved != null && mounted) {
@@ -308,6 +334,25 @@ class _MenuExportsViewState extends State<MenuExportsView> {
             'Exports CAO, Rapports & Archive Portable',
             style: Theme.of(context).textTheme.titleLarge,
           ),
+          if (_busy) ...[
+            const SizedBox(height: 10),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _busyLabel ?? 'Export en cours...',
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 8),
+                    const LinearProgressIndicator(),
+                  ],
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
           if (facades.isNotEmpty)
             Card(
@@ -375,7 +420,8 @@ class _MenuExportsViewState extends State<MenuExportsView> {
                 subtitle:
                     'Cartouche pro, échelle auto, flèche Nord, plan vectoriel 2D / Smart Room',
                 buttonLabel: 'PDF Plan seul',
-                onPressed: _exportPlanOnlyPdf,
+                onPressed: () =>
+                    _runExport('Génération PDF Plan seul...', _exportPlanOnlyPdf),
               ),
               _exportCard(
                 icon: Icons.photo_camera_outlined,
@@ -383,7 +429,8 @@ class _MenuExportsViewState extends State<MenuExportsView> {
                 subtitle:
                     'Grande photo annotée, tableau des cotes mesurées & remarques',
                 buttonLabel: 'PDF Photo cotée',
-                onPressed: _exportPhotoPdf,
+                onPressed: () =>
+                    _runExport('Génération PDF Photo cotée...', _exportPhotoPdf),
               ),
               _exportCard(
                 icon: Icons.analytics_outlined,
@@ -391,7 +438,8 @@ class _MenuExportsViewState extends State<MenuExportsView> {
                 subtitle:
                     'Stations, résidus mm + tableau des surfaces (Carrez, murs nets, volumes)',
                 buttonLabel: 'PDF Technique',
-                onPressed: _exportTechnicalPdf,
+                onPressed: () => _runExport(
+                    'Génération PDF Rapport Technique...', _exportTechnicalPdf),
               ),
               _exportCard(
                 icon: Icons.menu_book_outlined,
@@ -399,7 +447,8 @@ class _MenuExportsViewState extends State<MenuExportsView> {
                 subtitle:
                     'Dossier complet paginé : couverture, sommaire, plans, pièces, écarts & photos',
                 buttonLabel: 'PDF Projet Entier',
-                onPressed: _exportEntireProjectPdf,
+                onPressed: () => _runExport(
+                    'Génération PDF Projet Entier...', _exportEntireProjectPdf),
               ),
               _exportCard(
                 icon: Icons.picture_as_pdf,
@@ -407,7 +456,8 @@ class _MenuExportsViewState extends State<MenuExportsView> {
                 subtitle:
                     'Cartouche, croquis, stations, écarts, surfaces, listing & planche photos',
                 buttonLabel: 'Générer PDF Relevé',
-                onPressed: _exportFullPdf,
+                onPressed: () =>
+                    _runExport('Génération PDF Relevé...', _exportFullPdf),
               ),
               _exportCard(
                 icon: Icons.assessment_outlined,
@@ -426,7 +476,8 @@ class _MenuExportsViewState extends State<MenuExportsView> {
                 subtitle:
                     'Transfert complet Mobile ↔ PC (SQLite, photos, notes, codes)',
                 buttonLabel: 'Exporter .distocad',
-                onPressed: _exportArchive,
+                onPressed: () =>
+                    _runExport('Export .distocad...', _exportArchive),
               ),
               _exportCard(
                 icon: Icons.folder_zip_outlined,
@@ -434,7 +485,8 @@ class _MenuExportsViewState extends State<MenuExportsView> {
                 subtitle:
                     'Tout le projet : .distocad, tous les PDF, DXF, DWG, CSV, LandXML, photos, BDD & logs',
                 buttonLabel: 'Exporter Tout (.zip)',
-                onPressed: _exportFullZip,
+                onPressed: () =>
+                    _runExport('Création du ZIP complet...', _exportFullZip),
               ),
             ],
           ),
@@ -476,7 +528,7 @@ class _MenuExportsViewState extends State<MenuExportsView> {
               Text(subtitle, style: const TextStyle(fontSize: 12)),
               const SizedBox(height: 12),
               FilledButton.tonal(
-                onPressed: onPressed,
+                onPressed: _busy ? null : onPressed,
                 child: Text(buttonLabel),
               ),
             ],

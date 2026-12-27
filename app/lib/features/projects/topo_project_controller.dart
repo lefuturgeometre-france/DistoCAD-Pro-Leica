@@ -21,6 +21,7 @@ import '../../src/rust/math/cogo.dart';
 import '../stations/device_check_dialog.dart';
 import '../../src/rust/math/facade.dart';
 import '../../src/rust/math/helmert.dart';
+import '../diagnostics/field_logbook_service.dart';
 import '../hardware/disto_hardware_service.dart';
 
 enum WorkspaceViewMode { plan2d, facade, view3d, split2d3d }
@@ -140,6 +141,17 @@ class TopoProjectController extends ChangeNotifier {
   void setDeviceCheckResults(List<DeviceCheckEntry> entries) {
     _deviceCheckResults = List<DeviceCheckEntry>.from(entries);
     _saveDeviceChecks();
+    final completed = entries.where((e) => e.isComplete).toList();
+    if (completed.isNotEmpty) {
+      final last = completed.last;
+      FieldLogbookService.instance.logAction(
+        projectId: _activeProject?.id,
+        category: 'CONTROLE',
+        summary: 'Double retournement ${last.label}',
+        details:
+            '2c=${last.collimation2cMgon.toStringAsFixed(1)} mgon | 2i=${last.verticalIndex2iMgon.toStringAsFixed(1)} mgon | ΔXY=${last.deltaXyMm.toStringAsFixed(1)} mm',
+      );
+    }
     notifyListeners();
   }
 
@@ -540,6 +552,7 @@ class TopoProjectController extends ChangeNotifier {
     try {
       final dir = await getApplicationSupportDirectory();
       _appSupportPath = dir.path;
+      FieldLogbookService.instance.configureBaseDir(_appSupportPath);
       final dbPath =
           '${dir.path}${Platform.pathSeparator}${AppConstants.dbFileName}';
       await rust_api.initDatabase(dbPath: dbPath);
@@ -616,6 +629,7 @@ class TopoProjectController extends ChangeNotifier {
 
   Future<void> openProject(ProjectDto project) async {
     _activeProject = project;
+    await FieldLogbookService.instance.loadProject(project.id);
     _activeProfileId =
         (await rust_api.getProjectCodingProfile(projectId: project.id)).toInt();
     await _refreshProjectHub();
@@ -993,7 +1007,16 @@ class TopoProjectController extends ChangeNotifier {
 
     _selectedPointId = currentObsId;
     await _refreshSurveyWorkspace();
-    return _points.firstWhere((p) => p.observationId.toInt() == currentObsId);
+    final savedPt =
+        _points.firstWhere((p) => p.observationId.toInt() == currentObsId);
+    FieldLogbookService.instance.logAction(
+      projectId: project.id,
+      category: 'MESURE',
+      summary: 'Point ${savedPt.pointNumber}${savedPt.code.isNotEmpty ? " [${savedPt.code}]" : ""}',
+      details:
+          'St=${station.name} | Hz=${measurement.hzDeg.toStringAsFixed(3)}° V=${measurement.vDeg.toStringAsFixed(3)}° Di=${measurement.slopeDistM.toStringAsFixed(4)}m ht=${targetHeight.toStringAsFixed(2)}m | X=${savedPt.x.toStringAsFixed(3)} Y=${savedPt.y.toStringAsFixed(3)} Z=${savedPt.z.toStringAsFixed(3)}',
+    );
+    return savedPt;
   }
 
   Future<void> updateObservationCoding({
@@ -1036,6 +1059,12 @@ class TopoProjectController extends ChangeNotifier {
       );
     }
     await _refreshSurveyWorkspace();
+    FieldLogbookService.instance.logAction(
+      projectId: _activeProject?.id,
+      category: 'CODE',
+      summary: 'Codification ${prev?.pointNumber ?? "#$observationId"} → ${code.isEmpty ? "—" : code}',
+      details: 'Libellé="$label" Repère=$isReferencePoint',
+    );
   }
 
   Future<void> deleteObservation(int observationId) async {

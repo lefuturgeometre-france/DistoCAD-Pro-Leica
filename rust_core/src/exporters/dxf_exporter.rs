@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::io::Cursor;
 
-use dxf::entities::{Arc, Circle, Entity, EntityType, Insert, ModelPoint, Polyline, Text, Vertex};
+use dxf::entities::{Arc, Circle, Entity, EntityType, Insert, Line, ModelPoint, Polyline, Text, Vertex};
 use dxf::enums::AcadVersion;
 use dxf::tables::Layer;
 use dxf::{Block, Color, Drawing, Point, Vector};
@@ -98,18 +98,18 @@ fn add_block_def(drawing: &mut Drawing, name: &str, radius: f64, is_square: bool
     let mut blk = Block::default();
     blk.name = name.to_string();
     if is_square {
-        let mut poly = Polyline::default();
-        poly.set_is_closed(true);
-        let pts = [
+        let corners = [
             (-radius, -radius),
             (radius, -radius),
             (radius, radius),
             (-radius, radius),
         ];
-        for (px, py) in pts {
-            poly.add_vertex(&mut *drawing, Vertex::new(Point::new(px, py, 0.0)));
+        for i in 0..4 {
+            let (x1, y1) = corners[i];
+            let (x2, y2) = corners[(i + 1) % 4];
+            let ln = Line::new(Point::new(x1, y1, 0.0), Point::new(x2, y2, 0.0));
+            blk.entities.push(Entity::new(EntityType::Line(ln)));
         }
-        blk.entities.push(Entity::new(EntityType::Polyline(poly)));
     } else {
         let c = Circle::new(Point::new(0.0, 0.0, 0.0), radius);
         blk.entities.push(Entity::new(EntityType::Circle(c)));
@@ -311,6 +311,52 @@ pub fn generate_dxf_string(
                 }
             }
         }
+    }
+
+    // Compute bounding box so AutoCAD opens centered on the survey instead of (0,0)
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut min_z = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    let mut max_z = f64::NEG_INFINITY;
+    let mut track = |x: f64, y: f64, z: f64| {
+        if is_valid_coord(x, y, z) {
+            if x < min_x { min_x = x; }
+            if y < min_y { min_y = y; }
+            if z < min_z { min_z = z; }
+            if x > max_x { max_x = x; }
+            if y > max_y { max_y = y; }
+            if z > max_z { max_z = z; }
+        }
+    };
+    for s in stations {
+        if let Some((x, y, z)) = map_coords(s.x, s.y, s.z, mode, facade) {
+            track(x, y, z);
+        }
+    }
+    for p in points {
+        if let Some((x, y, z)) = map_coords(p.x, p.y, p.z, mode, facade) {
+            track(x, y, z);
+        }
+    }
+    for poly in &scene.polylines {
+        for p in &poly.points {
+            if let Some((x, y, z)) = map_coords(p.x, p.y, p.z, mode, facade) {
+                track(x, y, z);
+            }
+        }
+    }
+    for arc in &scene.arcs {
+        if let Some((cx, cy, cz)) = map_coords(arc.center_x, arc.center_y, 0.0, mode, facade) {
+            track(cx - arc.radius, cy - arc.radius, cz);
+            track(cx + arc.radius, cy + arc.radius, cz);
+        }
+    }
+    if min_x.is_finite() && max_x.is_finite() {
+        let pad = 1.0;
+        drawing.header.minimum_drawing_limits = Point::new(min_x - pad, min_y - pad, 0.0);
+        drawing.header.maximum_drawing_limits = Point::new(max_x + pad, max_y + pad, 0.0);
     }
 
     let mut out_buf: Vec<u8> = Vec::new();

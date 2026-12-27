@@ -6,6 +6,7 @@ import '../../core/constants.dart';
 import '../../src/rust/api/topo_api.dart' as rust_api;
 import '../../src/rust/db/sqlite.dart';
 import '../cogo/cogo_dialog.dart';
+import '../diagnostics/field_logbook_service.dart';
 import '../hardware/disto_hardware_service.dart';
 import '../importers/import_dialog.dart';
 import '../projects/topo_project_controller.dart';
@@ -126,6 +127,17 @@ class _MenuControlViewState extends State<MenuControlView> {
                     onPressed: _loadReport,
                     icon: const Icon(Icons.refresh, size: 16),
                     label: const Text('Actualiser'),
+                  ),
+                  FilledButton.tonalIcon(
+                    onPressed: () => showDialog(
+                      context: context,
+                      builder: (_) => FieldLogbookDialog(
+                        projectName:
+                            controller.activeProject?.name ?? 'Projet',
+                      ),
+                    ),
+                    icon: const Icon(Icons.menu_book_outlined, size: 16),
+                    label: const Text('Carnet'),
                   ),
                   FilledButton.tonalIcon(
                     onPressed: () => showDialog(

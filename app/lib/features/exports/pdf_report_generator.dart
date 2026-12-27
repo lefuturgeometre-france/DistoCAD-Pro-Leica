@@ -10,6 +10,7 @@ import '../../src/rust/coding/parser.dart';
 import '../../src/rust/db/models.dart';
 import '../../src/rust/db/sqlite.dart';
 import '../../src/rust/math/smart_room.dart';
+import '../diagnostics/field_logbook_service.dart';
 import '../photo_measure/photo_measure_view.dart';
 import '../settings/settings_service.dart';
 import '../smart_room/smart_room_models.dart';
@@ -806,6 +807,111 @@ class PdfReportGenerator {
   }
 
   /// 2. PDF Photo cotée : grande photo + tableau des cotes & remarques.
+  static pw.Widget _buildAnnotatedPhotoWidget(
+    pw.MemoryImage img,
+    List<PhotoAnnotationItem> annotations, {
+    double maxW = 520,
+    double maxH = 340,
+  }) {
+    final iw = (img.width ?? 1200).toDouble();
+    final ih = (img.height ?? 900).toDouble();
+    final ratio = (iw > 0 && ih > 0) ? iw / ih : 4 / 3;
+    double boxW = maxW;
+    double boxH = boxW / ratio;
+    if (boxH > maxH) {
+      boxH = maxH;
+      boxW = boxH * ratio;
+    }
+
+    return pw.Center(
+      child: pw.SizedBox(
+        width: boxW,
+        height: boxH,
+        child: pw.Stack(
+          children: [
+            pw.Positioned.fill(
+              child: pw.Image(img, fit: pw.BoxFit.fill),
+            ),
+            pw.Positioned.fill(
+              child: pw.CustomPaint(
+                size: PdfPoint(boxW, boxH),
+                painter: (canvas, size) {
+                  final w = size.x;
+                  final h = size.y;
+                  for (final a in annotations) {
+                    final x1 = a.x1 * w;
+                    final y1 = h - a.y1 * h;
+                    final x2 = a.x2 * w;
+                    final y2 = h - a.y2 * h;
+                    if (a.kind == 'dimension') {
+                      canvas
+                        ..setStrokeColor(PdfColors.cyan)
+                        ..setLineWidth(2.2)
+                        ..moveTo(x1, y1)
+                        ..lineTo(x2, y2)
+                        ..strokePath();
+                      canvas
+                        ..setFillColor(PdfColors.cyan)
+                        ..drawEllipse(x1, y1, 3.0, 3.0)
+                        ..fillPath()
+                        ..drawEllipse(x2, y2, 3.0, 3.0)
+                        ..fillPath();
+                    } else if (a.kind == 'rectangle') {
+                      final rx = math.min(x1, x2);
+                      final ry = math.min(y1, y2);
+                      final rw = (x2 - x1).abs();
+                      final rh = (y2 - y1).abs();
+                      canvas
+                        ..setStrokeColor(PdfColors.amber)
+                        ..setLineWidth(2.0)
+                        ..drawRect(rx, ry, rw, rh)
+                        ..strokePath();
+                    } else if (a.kind == 'circle') {
+                      final cx = (x1 + x2) / 2;
+                      final cy = (y1 + y2) / 2;
+                      final r = math.sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1)) / 2;
+                      canvas
+                        ..setStrokeColor(PdfColors.lightGreen)
+                        ..setLineWidth(2.0)
+                        ..drawEllipse(cx, cy, r, r)
+                        ..strokePath();
+                    }
+                  }
+                },
+              ),
+            ),
+            for (final a in annotations)
+              pw.Positioned(
+                left: (((a.x1 + a.x2) / 2) * boxW - 28).clamp(2.0, math.max(2.0, boxW - 70)),
+                top: (((a.y1 + a.y2) / 2) * boxH - 8).clamp(2.0, math.max(2.0, boxH - 18)),
+                child: pw.Container(
+                  padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                  decoration: pw.BoxDecoration(
+                    color: PdfColors.black,
+                    borderRadius: pw.BorderRadius.circular(3),
+                  ),
+                  child: pw.Text(
+                    a.kind == 'rectangle'
+                        ? '${a.measuredWidthM?.toStringAsFixed(2) ?? "-"}×${a.measuredHeightM?.toStringAsFixed(2) ?? "-"}m'
+                        : a.kind == 'circle'
+                            ? 'Ø ${a.measuredLengthM?.toStringAsFixed(2) ?? "-"}m'
+                            : a.kind == 'text'
+                                ? (a.text.isEmpty ? 'Note' : a.text)
+                                : '${a.measuredLengthM?.toStringAsFixed(3) ?? "-"} m',
+                    style: pw.TextStyle(
+                      color: PdfColors.white,
+                      fontSize: 7.5,
+                      fontWeight: pw.FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   static Future<String> generateAnnotatedPhotoPdf({
     required ProjectDto project,
     required ProjectPhotoDto photo,
@@ -835,9 +941,7 @@ class PdfReportGenerator {
           ),
           pw.SizedBox(height: 10),
           if (memImg != null)
-            pw.Center(
-              child: pw.Image(memImg, height: 340, fit: pw.BoxFit.contain),
-            ),
+            _buildAnnotatedPhotoWidget(memImg, annotations),
           pw.SizedBox(height: 12),
           pw.Text(
             'Tableau des cotes et annotations',
@@ -876,6 +980,7 @@ class PdfReportGenerator {
     required List<(SmartRoomModel, RoomMetricsDto)> roomsWithMetrics,
     required String outputPath,
     List<DeviceCheckEntry> deviceChecks = const [],
+    List<FieldLogEntry> logbookEntries = const [],
   }) async {
     final theme = await _loadUnicodeTheme();
     final doc = pw.Document(theme: theme);
@@ -980,6 +1085,7 @@ class PdfReportGenerator {
     required List<(ProjectPhotoDto, List<PhotoAnnotationItem>)> annotatedPhotos,
     required String outputPath,
     List<DeviceCheckEntry> deviceChecks = const [],
+    List<FieldLogEntry> logbookEntries = const [],
   }) async {
     final theme = await _loadUnicodeTheme();
     final doc = pw.Document(theme: theme);
@@ -1246,7 +1352,7 @@ class PdfReportGenerator {
                 style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold),
               ),
               pw.SizedBox(height: 8),
-              pw.Image(img, height: 340, fit: pw.BoxFit.contain),
+              _buildAnnotatedPhotoWidget(img, anns),
               pw.SizedBox(height: 8),
               if (anns.isNotEmpty)
                 pw.TableHelper.fromTextArray(
@@ -1265,6 +1371,39 @@ class PdfReportGenerator {
                 ),
             ],
           ),
+        ),
+      );
+    }
+
+    if (logbookEntries.isNotEmpty) {
+      doc.addPage(
+        pw.MultiPage(
+          pageFormat: PdfPageFormat.a4,
+          margin: const pw.EdgeInsets.all(24),
+          build: (_) => [
+            pw.Text(
+              'Carnet de Terrain — Historique des Actions (${logbookEntries.length})',
+              style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold),
+            ),
+            pw.SizedBox(height: 6),
+            pw.TableHelper.fromTextArray(
+              headerStyle:
+                  pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold),
+              cellStyle: const pw.TextStyle(fontSize: 7),
+              headers: ['Horodatage', 'Catégorie', 'Action', 'Détails'],
+              data: logbookEntries
+                  .map((e) => [
+                        e.timestamp
+                            .toIso8601String()
+                            .replaceFirst('T', ' ')
+                            .substring(0, 19),
+                        e.category,
+                        e.summary,
+                        e.details,
+                      ])
+                  .toList(),
+            ),
+          ],
         ),
       );
     }

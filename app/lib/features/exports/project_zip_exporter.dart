@@ -11,6 +11,7 @@ import '../../src/rust/db/models.dart';
 import '../../src/rust/db/sqlite.dart';
 import '../../src/rust/math/smart_room.dart';
 import '../diagnostics/diagnostics_service.dart';
+import '../diagnostics/field_logbook_service.dart';
 import '../photo_measure/photo_measure_view.dart';
 import '../projects/topo_project_controller.dart';
 import '../smart_room/smart_room_models.dart';
@@ -264,15 +265,19 @@ class ProjectZipExporter {
         annotatedPhotos: annotatedPhotos,
         outputPath: fullPdfPath,
         deviceChecks: controller.deviceCheckResults,
+        logbookEntries: FieldLogbookService.instance.entries,
       );
       await addFileIfExists(
           'pdfs/${projSafe}_dossier_complet.pdf', fullPdfPath);
 
-      // 6. Diagnostics / BLE logs
+      // 6. Diagnostics / BLE logs & Carnet de Terrain
       final logsText = DiagnosticsService.instance.entries
           .map((e) => e.formatLine())
           .join('\n');
       addBytes('logs/diagnostics.txt', Uint8List.fromList(utf8.encode(logsText)));
+      final carnetText = FieldLogbookService.instance.exportText();
+      addBytes('carnet/carnet_de_terrain.txt',
+          Uint8List.fromList(utf8.encode(carnetText)));
 
       final encoded = ZipEncoder().encode(archive);
       return Uint8List.fromList(encoded);
