@@ -223,6 +223,12 @@ class LeicaDistoPlugin(
             }
             "startP2PMode" -> {
                 val ok = writeDistocom("raiseEvent 100\r\n")
+                if (!dst360Attached && distocomRxChar != null) {
+                    ftaProbePending = true
+                    mainHandler.postDelayed({
+                        writeDistocom("getSoftwareVersion fta\r\n")
+                    }, 350L)
+                }
                 result.success(ok)
             }
             "startSmartRoomMode" -> {
@@ -332,6 +338,12 @@ class LeicaDistoPlugin(
     @SuppressLint("MissingPermission")
     private fun connectDevice(address: String, result: MethodChannel.Result?) {
         val manager = activity.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
+        if (isScanning) {
+            try {
+                manager.adapter?.bluetoothLeScanner?.stopScan(scanCallback)
+            } catch (_: Exception) {}
+            isScanning = false
+        }
         val dev = foundDevices[address] ?: manager.adapter?.getRemoteDevice(address)
         if (dev == null) {
             result?.error("NOT_FOUND", "Device not found: $address", null)
@@ -381,13 +393,14 @@ class LeicaDistoPlugin(
             } else {
                 BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
             }
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val ok = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             gatt.writeCharacteristic(ch, data, writeType) == BluetoothStatusCodes.SUCCESS
         } else {
             ch.writeType = writeType
             ch.value = data
             gatt.writeCharacteristic(ch)
         }
+        return ok
     }
 
     @SuppressLint("MissingPermission")
@@ -575,23 +588,28 @@ class LeicaDistoPlugin(
                             cccdWriting = false
                             subscribeNextCccd(gatt)
                         }
-                    }, 1200L)
+                    }, 350L)
                     return
                 }
                 cccdWriting = false
             }
 
-            // All CCCDs subscribed: query FTA (DST 360) first, then battery
+            // All CCCDs subscribed: query FTA (DST 360) first, with fallback retry, then battery
             if (distocomRxChar != null) {
                 ftaProbePending = true
                 mainHandler.postDelayed({
                     writeDistocom("getSoftwareVersion fta\r\n")
-                }, 300L)
+                }, 250L)
+                mainHandler.postDelayed({
+                    if (ftaProbePending && !dst360Attached && bluetoothGatt == gatt) {
+                        writeDistocom("getSerial fta\r\n")
+                    }
+                }, 1400L)
             }
             val batSvc = gatt.getService(BATTERY_SERVICE_UUID)
             val batChar = batSvc?.getCharacteristic(BATTERY_CHAR_UUID)
             if (batChar != null) {
-                mainHandler.postDelayed({ gatt.readCharacteristic(batChar) }, 1200L)
+                mainHandler.postDelayed({ gatt.readCharacteristic(batChar) }, 2000L)
             }
         }
 
@@ -600,8 +618,19 @@ class LeicaDistoPlugin(
             descriptor: BluetoothGattDescriptor,
             status: Int
         ) {
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                emitBleDbg("CCCD write ${descriptor.characteristic.uuid} status=$status")
+            }
             cccdWriting = false
             mainHandler.post { subscribeNextCccd(gatt) }
+        }
+
+        override fun onCharacteristicWrite(
+            gatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            status: Int
+        ) {
+            emitBleDbg("onCharacteristicWrite ${characteristic.uuid} status=$status")
         }
 
         override fun onCharacteristicRead(
@@ -642,22 +671,24 @@ class LeicaDistoPlugin(
             when (characteristic.uuid) {
                 DISTOCOM_TX_UUID, DISTOCOM_EV_UUID -> {
                     val txt = String(bytes, Charsets.UTF_8).trim()
+                    if (txt.isEmpty()) return
                     val src = if (characteristic.uuid == DISTOCOM_TX_UUID) "DISTOCOM_TX" else "DISTOCOM_EV"
                     emitBleDbg("$src: $txt")
                     if (characteristic.uuid == DISTOCOM_TX_UUID && ftaProbePending) {
-                        ftaProbePending = false
-                        val isErr = txt.isEmpty() || txt.contains("@E") || txt.contains("Err")
+                        val isErr = txt.contains("@E") || txt.contains("Err")
                         val hasDigit = txt.any { it.isDigit() }
                         if (!isErr && hasDigit) {
+                            ftaProbePending = false
                             dst360Attached = true
                             emitBleDbg("DST 360 détecté (FTA=$txt) -> activation Mode P2P (raiseEvent 100)")
                             emitTelemetry()
                             mainHandler.postDelayed({
                                 writeDistocom("raiseEvent 100\r\n")
                             }, 150L)
-                        } else {
+                        } else if (isErr) {
+                            ftaProbePending = false
                             dst360Attached = false
-                            emitBleDbg("DST 360 non détecté (réponse FTA négative) -> Mode DISTO X4 seul actif.")
+                            emitBleDbg("DST 360 non détecté (réponse FTA négative: $txt) -> Mode DISTO X4 seul actif.")
                             emitTelemetry()
                         }
                     }
@@ -734,12 +765,10 @@ class LeicaDistoPlugin(
                     if (hzRad.isFinite() && vRad.isFinite()) {
                         lastHzDeg = hzRad * RAD_TO_DEG
                         lastVDeg = vRad * RAD_TO_DEG
+                        dst360Attached = true
                     }
                     if (bytes.size >= 10) {
                         inclinationStatus = bb.getShort(8).toInt()
-                    }
-                    if (hzRad.isFinite() && kotlin.math.abs(hzRad) > 1e-4) {
-                        dst360Attached = true
                     }
                     emitTelemetry()
                 }
