@@ -747,12 +747,14 @@ class LeicaDistoPlugin(
                     if (validDist) {
                         lastDistM = dist
                     }
-                    if (validIncl && !hasQuatYaw) {
-                        // IMU_BASIC inclination is 0°-centered elevation; convert to zenithal V (90° = horizontal).
-                        lastVDeg = 90.0 - inclDeg
-                    }
-                    if (dir.isFinite() && kotlin.math.abs(dir) < 1000.0 && kotlin.math.abs(dir) > 1e-4) {
-                        lastHzDeg = if (dirUnit == 0) dir * RAD_TO_DEG else dir
+                    if (!dst360Attached) {
+                        if (validIncl && !hasQuatYaw) {
+                            // IMU_BASIC inclination is 0°-centered elevation; convert to zenithal V (90° = horizontal).
+                            lastVDeg = 90.0 - inclDeg
+                        }
+                        if (dir.isFinite() && kotlin.math.abs(dir) < 1000.0 && kotlin.math.abs(dir) > 1e-4) {
+                            lastHzDeg = if (dirUnit == 0) dir * RAD_TO_DEG else dir
+                        }
                     }
                     // One-axis fallback only: never overwrite the DST 360 level.
                     if (validIncl && validDist &&

@@ -323,4 +323,76 @@ mod tests {
         assert!((p4_calc.y - p4_true.1).abs() < 1e-9);
         assert!((p4_calc.z - p4_true.2).abs() < 1e-9);
     }
+
+    #[test]
+    fn test_helmert_gon_units_and_sensitivity_1m_vs_10m() {
+        let gon_to_rad = |g: f64| g * 0.9_f64 * PI / 180.0;
+
+        // 1. Exact gon -> rad roundtrip at short range (1.0m - 3.5m) with hi=1.45, ht=[1.20, 1.50, 0.00]
+        let true_st = StationCoords {
+            x: 1003.240,
+            y: 1004.810,
+            z: 100.320,
+            g0_orientation: gon_to_rad(142.850),
+            instrument_height: 1.45,
+        };
+        let mut refs = vec![
+            make_obs_from_station(&true_st, "R1", 1004.240, 1004.810, 100.500, 1.20), // 1.00 m
+            make_obs_from_station(&true_st, "R2", 1003.240, 1006.810, 101.100, 1.50), // 2.00 m
+            make_obs_from_station(&true_st, "R3", 1000.740, 1002.310, 99.900, 0.00),  // ~3.53 m
+        ];
+        // Simulate round-trip through gon display (3 decimal places = 1 mgon)
+        for r in &mut refs {
+            let hz_gon = (r.hz_rad * 200.0 / PI * 1000.0).round() / 1000.0;
+            let v_gon = (r.v_rad * 200.0 / PI * 1000.0).round() / 1000.0;
+            r.hz_rad = gon_to_rad(hz_gon);
+            r.v_rad = gon_to_rad(v_gon);
+        }
+        let res_gon = compute_helmert_resection(&refs, 1.45, false).unwrap();
+        let err_station = ((res_gon.station_x - true_st.x).powi(2)
+            + (res_gon.station_y - true_st.y).powi(2))
+        .sqrt();
+        assert!(err_station < 0.0005, "1 mgon rounding error should be < 0.5 mm, got {} m", err_station);
+
+        // 2. Sensitivity at 1m: 5 mgon error vs 157 mgon error (good geometry)
+        let mut refs_5mgon = refs.clone();
+        refs_5mgon[0].hz_rad += gon_to_rad(0.005);
+        let res_5mgon = compute_helmert_resection(&refs_5mgon, 1.45, false).unwrap();
+        let shift_5mgon = ((res_5mgon.station_x - true_st.x).powi(2)
+            + (res_5mgon.station_y - true_st.y).powi(2))
+        .sqrt();
+        assert!(shift_5mgon < 0.001, "5 mgon at 1m should shift < 1 mm, got {} m", shift_5mgon);
+
+        let mut refs_157mgon = refs.clone();
+        refs_157mgon[0].hz_rad += gon_to_rad(0.157);
+        let res_157mgon = compute_helmert_resection(&refs_157mgon, 1.45, false).unwrap();
+        let shift_157mgon = ((res_157mgon.station_x - true_st.x).powi(2)
+            + (res_157mgon.station_y - true_st.y).powi(2))
+        .sqrt();
+        assert!(shift_157mgon < 0.005, "157 mgon at 1m with good geometry shifts < 5 mm, got {} m", shift_157mgon);
+
+        // 3. Narrow-triangle lever-arm geometry: 3 points 1m apart on one wall seen from 5m away
+        let lever_st = StationCoords {
+            x: 1000.0,
+            y: 1000.0,
+            z: 100.0,
+            g0_orientation: 0.0,
+            instrument_height: 1.50,
+        };
+        let mut lever_refs = vec![
+            make_obs_from_station(&lever_st, "W1", 999.0, 1005.0, 100.0, 1.50),
+            make_obs_from_station(&lever_st, "W2", 1000.0, 1005.0, 100.0, 1.50),
+            make_obs_from_station(&lever_st, "W3", 1001.0, 1005.0, 100.0, 1.50),
+        ];
+        // A 2 cm distance difference between W1 (+2 cm) and W3 (-2 cm) on a 2 m baseline tilts the line
+        // by 0.02 rad (~1.27 gon), swinging the station at 5 m by ~10 cm while residuals stay ~0 mm!
+        lever_refs[0].slope_dist += 0.020;
+        lever_refs[2].slope_dist -= 0.020;
+        let res_lever = compute_helmert_resection(&lever_refs, 1.50, false).unwrap();
+        let shift_lever = ((res_lever.station_x - lever_st.x).powi(2)
+            + (res_lever.station_y - lever_st.y).powi(2))
+        .sqrt();
+        assert!(shift_lever > 0.08, "Expected > 8 cm lever-arm shift, got {} m", shift_lever);
+        assert!(res_lever.rms_xy < 0.005, "Residuals stay tiny ({} m) despite 10 cm station shift!", res_lever.rms_xy);
+    }
 }

@@ -4,6 +4,7 @@ import '../../core/constants.dart';
 import '../../src/rust/db/models.dart';
 import '../hardware/disto_hardware_service.dart';
 import '../projects/topo_project_controller.dart';
+import '../settings/settings_service.dart';
 import 'helmert_resection_dialog.dart';
 import 'p2p_leveling_dialog.dart';
 import 'station_report_dialog.dart';
@@ -27,6 +28,8 @@ class StationSelector extends StatelessWidget {
         TextEditingController(text: AppConstants.defaultStationY.toStringAsFixed(2));
     final zCtrl =
         TextEditingController(text: AppConstants.defaultStationZ.toStringAsFixed(2));
+    final useGon = SettingsService.instance.angleUnit == AngleUnit.gon;
+    final angleSym = useGon ? 'gon' : '°';
     final g0Ctrl = TextEditingController(text: '0.00');
     final hiCtrl = TextEditingController(
       text: AppConstants.defaultInstrumentHeight.toStringAsFixed(2),
@@ -79,7 +82,7 @@ class StationSelector extends StatelessWidget {
                     child: TextField(
                       controller: g0Ctrl,
                       keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'G0 (°)'),
+                      decoration: InputDecoration(labelText: 'G0 ($angleSym)'),
                     ),
                   ),
                   const SizedBox(width: 6),
@@ -115,7 +118,8 @@ class StationSelector extends StatelessWidget {
           AppConstants.defaultStationY;
       final z = double.tryParse(zCtrl.text.replaceAll(',', '.')) ??
           AppConstants.defaultStationZ;
-      final g0 = double.tryParse(g0Ctrl.text.replaceAll(',', '.')) ?? 0.0;
+      final g0Val = double.tryParse(g0Ctrl.text.replaceAll(',', '.')) ?? 0.0;
+      final g0Deg = useGon ? g0Val * 0.9 : g0Val;
       final hi = double.tryParse(hiCtrl.text.replaceAll(',', '.')) ??
           AppConstants.defaultInstrumentHeight;
 
@@ -124,7 +128,7 @@ class StationSelector extends StatelessWidget {
         x: x,
         y: y,
         z: z,
-        g0Deg: g0,
+        g0Deg: g0Deg,
         instrumentHeight: hi,
       );
     }

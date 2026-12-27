@@ -586,16 +586,16 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
                             Expanded(
                               child: TextField(
                                 controller: _modeAHzCtrl,
-                                decoration: const InputDecoration(
-                                    labelText: 'Hz (°)', isDense: true),
+                                decoration: InputDecoration(
+                                    labelText: 'Hz ($_angleSym)', isDense: true),
                               ),
                             ),
                             const SizedBox(width: 8),
                             Expanded(
                               child: TextField(
                                 controller: _modeAVCtrl,
-                                decoration: const InputDecoration(
-                                    labelText: 'V (°)', isDense: true),
+                                decoration: InputDecoration(
+                                    labelText: 'V ($_angleSym)', isDense: true),
                               ),
                             ),
                             const SizedBox(width: 8),
@@ -623,12 +623,12 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    'Nouveau G0 : ${(_modeANewG0Rad! * 180 / math.pi).toStringAsFixed(4)}°',
+                                    'Nouveau G0 : ${_degToDisplay(_modeANewG0Rad! * 180 / math.pi).toStringAsFixed(4)}$_angleSym',
                                     style: const TextStyle(
                                         fontWeight: FontWeight.bold),
                                   ),
                                   Text(
-                                    'Écart angulaire vs précédent G0 : ${_modeADeltaG0Deg!.toStringAsFixed(4)}°',
+                                    'Écart angulaire vs précédent G0 : ${_degToDisplay(_modeADeltaG0Deg!).toStringAsFixed(4)}$_angleSym',
                                   ),
                                   Text(
                                     'Écart distance Dh : ${_modeADeltaDistMm!.toStringAsFixed(1)} mm',
@@ -906,7 +906,7 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
                                     'Station : X=${_helmertResult!.stationX.toStringAsFixed(3)}  '
                                     'Y=${_helmertResult!.stationY.toStringAsFixed(3)}  '
                                     'Z=${_helmertResult!.stationZ.toStringAsFixed(3)}  '
-                                    'G0=${(_helmertResult!.g0OrientationRad * 180 / math.pi).toStringAsFixed(3)}°',
+                                    'G0=${_degToDisplay(_helmertResult!.g0OrientationRad * 180 / math.pi).toStringAsFixed(3)}$_angleSym',
                                     style: const TextStyle(
                                       fontFamily: 'monospace',
                                       fontWeight: FontWeight.bold,

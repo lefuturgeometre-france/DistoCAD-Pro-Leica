@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../src/rust/db/models.dart';
 import '../hardware/disto_hardware_service.dart';
 import '../projects/topo_project_controller.dart';
+import '../settings/settings_service.dart';
 import '../stations/helmert_resection_dialog.dart';
 import '../stations/station_selector.dart';
 
@@ -104,7 +105,7 @@ class MenuStationsView extends StatelessWidget {
                           ],
                         ),
                         subtitle: Text(
-                          'X=${s.x.toStringAsFixed(3)}  Y=${s.y.toStringAsFixed(3)}  Z=${s.z.toStringAsFixed(3)}  |  G0=${(s.g0Orientation * 180 / math.pi).toStringAsFixed(3)}°  hi=${s.instrumentHeight.toStringAsFixed(2)}m',
+                          'X=${s.x.toStringAsFixed(3)}  Y=${s.y.toStringAsFixed(3)}  Z=${s.z.toStringAsFixed(3)}  |  G0=${SettingsService.instance.formatAngle(s.g0Orientation * 180 / math.pi)}  hi=${s.instrumentHeight.toStringAsFixed(2)}m',
                           style: const TextStyle(
                               fontFamily: 'monospace', fontSize: 12),
                         ),
@@ -213,11 +214,14 @@ class MenuStationsView extends StatelessWidget {
 
   Future<void> _showMoveStationDialog(
       BuildContext context, StationDto s) async {
+    final useGon = SettingsService.instance.angleUnit == AngleUnit.gon;
+    final sym = useGon ? 'gon' : '°';
+    final g0InitDeg = s.g0Orientation * 180.0 / math.pi;
+    final g0InitDisplay = useGon ? g0InitDeg * 10.0 / 9.0 : g0InitDeg;
     final xCtrl = TextEditingController(text: s.x.toStringAsFixed(4));
     final yCtrl = TextEditingController(text: s.y.toStringAsFixed(4));
     final zCtrl = TextEditingController(text: s.z.toStringAsFixed(4));
-    final g0Ctrl = TextEditingController(
-        text: (s.g0Orientation * 180.0 / math.pi).toStringAsFixed(4));
+    final g0Ctrl = TextEditingController(text: g0InitDisplay.toStringAsFixed(4));
     await showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -244,7 +248,7 @@ class MenuStationsView extends StatelessWidget {
             const SizedBox(height: 6),
             TextField(
                 controller: g0Ctrl,
-                decoration: const InputDecoration(labelText: 'G0 (°)')),
+                decoration: InputDecoration(labelText: 'G0 ($sym)')),
           ],
         ),
         actions: [
@@ -259,9 +263,10 @@ class MenuStationsView extends StatelessWidget {
                   double.tryParse(yCtrl.text.replaceAll(',', '.')) ?? s.y;
               final nz =
                   double.tryParse(zCtrl.text.replaceAll(',', '.')) ?? s.z;
-              final g0Deg =
+              final g0Val =
                   double.tryParse(g0Ctrl.text.replaceAll(',', '.')) ??
-                      (s.g0Orientation * 180.0 / math.pi);
+                      g0InitDisplay;
+              final g0Deg = useGon ? g0Val * 0.9 : g0Val;
               await controller.moveStationAndPoints(
                 station: s,
                 newX: nx,
