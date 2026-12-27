@@ -33,6 +33,9 @@ class TopoCanvasPainter extends CustomPainter {
   final ({double x, double y, double z})? liveLaserPoint;
   final FacadePlaneDto? facadePlane;
   final double stationPreviewRotationRad;
+  final Offset stationPreviewDragWorld;
+  final List<Offset> freeMeasurePoints;
+  final List<Offset> freeAreaPoints;
 
   TopoCanvasPainter({
     required this.stations,
@@ -58,6 +61,9 @@ class TopoCanvasPainter extends CustomPainter {
     this.liveLaserPoint,
     this.facadePlane,
     this.stationPreviewRotationRad = 0.0,
+    this.stationPreviewDragWorld = Offset.zero,
+    this.freeMeasurePoints = const [],
+    this.freeAreaPoints = const [],
   });
 
   bool _visible(String layer) => !hiddenLayers.contains(layer);
@@ -117,12 +123,22 @@ class TopoCanvasPainter extends CustomPainter {
 
     final bool rotateCloud =
         stationPreviewRotationRad.abs() > 1e-6 && activeStation != null;
-    if (rotateCloud) {
+    final bool dragCloud =
+        stationPreviewDragWorld.distanceSquared > 1e-10 && activeStation != null;
+    if (rotateCloud || dragCloud) {
       final pivot = worldToScreen(activeStation!.x, activeStation!.y, size);
       canvas.save();
-      canvas.translate(pivot.dx, pivot.dy);
-      canvas.rotate(stationPreviewRotationRad);
-      canvas.translate(-pivot.dx, -pivot.dy);
+      if (dragCloud) {
+        canvas.translate(
+          stationPreviewDragWorld.dx * pixelsPerMeter,
+          -stationPreviewDragWorld.dy * pixelsPerMeter,
+        );
+      }
+      if (rotateCloud) {
+        canvas.translate(pivot.dx, pivot.dy);
+        canvas.rotate(stationPreviewRotationRad);
+        canvas.translate(-pivot.dx, -pivot.dy);
+      }
     }
 
     if (_visible(AppConstants.sysLayerSightlines)) {
@@ -141,10 +157,139 @@ class TopoCanvasPainter extends CustomPainter {
       _drawStations(canvas, size);
     }
 
-    if (rotateCloud) {
+    if (rotateCloud || dragCloud) {
       canvas.restore();
     }
+    _drawFreeMeasureOverlay(canvas, size);
+    _drawFreeAreaOverlay(canvas, size);
     _drawLiveLaserCursor(canvas, size);
+  }
+
+  void _drawFreeMeasureOverlay(Canvas canvas, Size size) {
+    if (freeMeasurePoints.isEmpty) return;
+    final linePaint = Paint()
+      ..color = Colors.cyanAccent
+      ..strokeWidth = 2.4
+      ..style = PaintingStyle.stroke;
+    final dotPaint = Paint()..color = Colors.cyanAccent;
+    final screenPts = freeMeasurePoints
+        .map((w) => worldToScreen(w.dx, w.dy, size))
+        .toList();
+
+    double total = 0.0;
+    for (var i = 0; i < screenPts.length; i++) {
+      canvas.drawCircle(screenPts[i], 5.5, dotPaint);
+      canvas.drawCircle(
+        screenPts[i],
+        5.5,
+        Paint()
+          ..color = Colors.black87
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5,
+      );
+      if (i > 0) {
+        canvas.drawLine(screenPts[i - 1], screenPts[i], linePaint);
+        final seg = (freeMeasurePoints[i] - freeMeasurePoints[i - 1]).distance;
+        total += seg;
+        final mid = Offset(
+          (screenPts[i - 1].dx + screenPts[i].dx) / 2,
+          (screenPts[i - 1].dy + screenPts[i].dy) / 2,
+        );
+        _drawBadgePill(canvas, mid, '${seg.toStringAsFixed(3)} m');
+      }
+    }
+    if (screenPts.length >= 2) {
+      _drawBadgePill(
+        canvas,
+        screenPts.last + const Offset(0, -24),
+        'Total: ${total.toStringAsFixed(3)} m',
+        bg: const Color(0xFF006064),
+      );
+    }
+  }
+
+  void _drawFreeAreaOverlay(Canvas canvas, Size size) {
+    if (freeAreaPoints.isEmpty) return;
+    final screenPts = freeAreaPoints
+        .map((w) => worldToScreen(w.dx, w.dy, size))
+        .toList();
+    final stroke = Paint()
+      ..color = Colors.amberAccent
+      ..strokeWidth = 2.2
+      ..style = PaintingStyle.stroke;
+    final dotPaint = Paint()..color = Colors.amberAccent;
+
+    if (screenPts.length >= 3) {
+      final path = Path()..moveTo(screenPts.first.dx, screenPts.first.dy);
+      for (var i = 1; i < screenPts.length; i++) {
+        path.lineTo(screenPts[i].dx, screenPts[i].dy);
+      }
+      path.close();
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = Colors.amberAccent.withValues(alpha: 0.22)
+          ..style = PaintingStyle.fill,
+      );
+      canvas.drawPath(path, stroke);
+    } else if (screenPts.length == 2) {
+      canvas.drawLine(screenPts[0], screenPts[1], stroke);
+    }
+
+    for (final sp in screenPts) {
+      canvas.drawCircle(sp, 5.5, dotPaint);
+    }
+
+    if (freeAreaPoints.length >= 3) {
+      double area2 = 0.0;
+      double perim = 0.0;
+      double cx = 0.0;
+      double cy = 0.0;
+      for (var i = 0; i < freeAreaPoints.length; i++) {
+        final p1 = freeAreaPoints[i];
+        final p2 = freeAreaPoints[(i + 1) % freeAreaPoints.length];
+        area2 += (p1.dx * p2.dy) - (p2.dx * p1.dy);
+        perim += (p2 - p1).distance;
+        cx += p1.dx;
+        cy += p1.dy;
+      }
+      final area = area2.abs() / 2.0;
+      cx /= freeAreaPoints.length;
+      cy /= freeAreaPoints.length;
+      final cScreen = worldToScreen(cx, cy, size);
+      _drawBadgePill(
+        canvas,
+        cScreen,
+        '${area.toStringAsFixed(2)} m²\nP: ${perim.toStringAsFixed(2)} m',
+        bg: const Color(0xFF4A148C),
+      );
+    }
+  }
+
+  void _drawBadgePill(Canvas canvas, Offset center, String text,
+      {Color bg = const Color(0xDD11161F)}) {
+    final tp = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      textAlign: TextAlign.center,
+      textDirection: TextDirection.ltr,
+    )..layout();
+    final rect = RRect.fromRectAndRadius(
+      Rect.fromCenter(
+        center: center,
+        width: tp.width + 14,
+        height: tp.height + 8,
+      ),
+      const Radius.circular(8),
+    );
+    canvas.drawRRect(rect, Paint()..color = bg);
+    tp.paint(canvas, Offset(center.dx - tp.width / 2, center.dy - tp.height / 2));
   }
 
   void _drawLiveLaserCursor(Canvas canvas, Size size) {
@@ -738,6 +883,22 @@ class TopoCanvasPainter extends CustomPainter {
       if (!_inScreenBounds(pos, size)) continue;
       if (selectedPointId == pt.observationId.toInt()) {
         canvas.drawCircle(pos, 10, selPaint);
+      }
+      if (pt.code.toUpperCase() == 'PHOTO') {
+        canvas.drawCircle(
+          pos,
+          9,
+          Paint()..color = const Color(0xFFFFA000),
+        );
+        canvas.drawCircle(
+          pos,
+          9,
+          Paint()
+            ..color = Colors.white
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.5,
+        );
+        canvas.drawCircle(pos, 3.2, Paint()..color = Colors.black87);
       }
       if (pt.isReferencePoint && showRefs) {
         canvas.drawCircle(pos, 8, refPaint);

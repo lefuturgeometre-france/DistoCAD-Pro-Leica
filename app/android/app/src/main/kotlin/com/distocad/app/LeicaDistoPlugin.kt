@@ -8,6 +8,9 @@ import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.content.Context
 import android.content.pm.PackageManager
+import android.location.Geocoder
+import android.location.Location
+import android.location.LocationManager
 import android.os.Build
 import android.media.AudioManager
 import android.media.ToneGenerator
@@ -283,8 +286,61 @@ class LeicaDistoPlugin(
                 } catch (_: Exception) {}
                 result.success(true)
             }
+            "getGpsAddress" -> getGpsAddress(result)
             else -> result.notImplemented()
         }
+    }
+
+    private fun getGpsAddress(result: MethodChannel.Result) {
+        Thread {
+            try {
+                val lm = activity.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+                if (lm == null) {
+                    mainHandler.post { result.success(null) }
+                    return@Thread
+                }
+                var best: Location? = null
+                val providers = listOf(
+                    LocationManager.GPS_PROVIDER,
+                    LocationManager.NETWORK_PROVIDER,
+                    LocationManager.PASSIVE_PROVIDER
+                )
+                for (p in providers) {
+                    try {
+                        if (lm.isProviderEnabled(p)) {
+                            @SuppressLint("MissingPermission")
+                            val loc = lm.getLastKnownLocation(p)
+                            if (loc != null && (best == null || loc.time > best.time)) {
+                                best = loc
+                            }
+                        }
+                    } catch (_: SecurityException) {
+                    } catch (_: Exception) {}
+                }
+                if (best == null) {
+                    mainHandler.post { result.success(null) }
+                    return@Thread
+                }
+                var addrText = ""
+                try {
+                    val geocoder = Geocoder(activity, java.util.Locale.FRANCE)
+                    @Suppress("DEPRECATION")
+                    val list = geocoder.getFromLocation(best.latitude, best.longitude, 1)
+                    if (!list.isNullOrEmpty()) {
+                        val line = list[0].getAddressLine(0)?.trim()
+                        if (!line.isNullOrEmpty()) addrText = line
+                    }
+                } catch (_: Exception) {}
+                val payload = mapOf(
+                    "lat" to best.latitude,
+                    "lon" to best.longitude,
+                    "address" to addrText
+                )
+                mainHandler.post { result.success(payload) }
+            } catch (_: Exception) {
+                mainHandler.post { result.success(null) }
+            }
+        }.start()
     }
 
     @SuppressLint("MissingPermission")

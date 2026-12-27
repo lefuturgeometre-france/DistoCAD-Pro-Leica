@@ -1,11 +1,10 @@
 import 'dart:io';
-import 'dart:typed_data';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../src/rust/api/topo_api.dart' as rust_api;
 import '../projects/topo_project_controller.dart';
+import 'export_helper.dart';
 import 'pdf_report_generator.dart';
 
 class ExportDialog extends StatefulWidget {
@@ -69,34 +68,27 @@ class _ExportDialogState extends State<ExportDialog> {
     super.dispose();
   }
 
-  Future<String?> _pickSavePath(String defaultName) async {
-    final uri = await FilePicker.saveFile(
-      dialogTitle: 'Enregistrer l\'export',
-      fileName: defaultName,
-      bytes: Uint8List(0),
-    );
-    return uri?.toFilePath();
-  }
-
   Future<void> _exportDxf() async {
     final survey = widget.controller.activeSurvey;
     if (survey == null) return;
-    final path = await _pickSavePath('${survey.name}.dxf');
-    if (path == null) return;
 
     setState(() {
       _busy = true;
       _statusMsg = null;
     });
     try {
-      await rust_api.exportSurveyDxf(
-        surveyId: survey.id,
-        outputPath: path,
-        mode: _dxfMode,
-        decimals: _dxfDecimals,
-        facadePlane: widget.controller.facadePlane,
+      final saved = await exportViaTempFile(
+        dialogTitle: 'Enregistrer DXF',
+        fileName: '${survey.name}.dxf',
+        generator: (tmpPath) => rust_api.exportSurveyDxf(
+          surveyId: survey.id,
+          outputPath: tmpPath,
+          mode: _dxfMode,
+          decimals: _dxfDecimals,
+          facadePlane: widget.controller.facadePlane,
+        ),
       );
-      setState(() => _statusMsg = 'DXF exporté : $path');
+      if (saved != null) setState(() => _statusMsg = 'DXF exporté : $saved');
     } catch (e) {
       setState(() => _statusMsg = 'Erreur DXF : $e');
     } finally {
@@ -107,8 +99,6 @@ class _ExportDialogState extends State<ExportDialog> {
   Future<void> _exportDwgIntegrated() async {
     final survey = widget.controller.activeSurvey;
     if (survey == null) return;
-    final dwgPath = await _pickSavePath('${survey.name}.dwg');
-    if (dwgPath == null) return;
 
     setState(() {
       _busy = true;
@@ -117,20 +107,30 @@ class _ExportDialogState extends State<ExportDialog> {
     });
     try {
       final oda = _odaPathCtrl.text.trim();
-      final res = await rust_api.exportSurveyDwg(
-        surveyId: survey.id,
-        outputPath: dwgPath,
-        mode: _dxfMode,
-        decimals: _dxfDecimals,
-        facadePlane: widget.controller.facadePlane,
-        dwgVersion: _dwgVersion,
-        odaOverridePath: oda.isEmpty ? null : oda,
+      String? details;
+      final saved = await exportViaTempFile(
+        dialogTitle: 'Enregistrer DWG',
+        fileName: '${survey.name}.dwg',
+        generator: (tmpPath) async {
+          final res = await rust_api.exportSurveyDwg(
+            surveyId: survey.id,
+            outputPath: tmpPath,
+            mode: _dxfMode,
+            decimals: _dxfDecimals,
+            facadePlane: widget.controller.facadePlane,
+            dwgVersion: _dwgVersion,
+            odaOverridePath: oda.isEmpty ? null : oda,
+          );
+          details =
+              '${res.engineUsed}, ${res.headerVersion}, ${res.fileSizeBytes} octets';
+        },
       );
-      setState(() {
-        _lastExportedFile = res.outputPath;
-        _statusMsg =
-            'DWG généré (${res.engineUsed}, ${res.headerVersion}, ${res.fileSizeBytes} octets) : ${res.outputPath}';
-      });
+      if (saved != null) {
+        setState(() {
+          _lastExportedFile = saved;
+          _statusMsg = 'DWG généré ($details) : $saved';
+        });
+      }
     } catch (e) {
       setState(() => _statusMsg = 'Erreur DWG : $e');
     } finally {
@@ -152,21 +152,23 @@ class _ExportDialogState extends State<ExportDialog> {
   Future<void> _exportCsv() async {
     final survey = widget.controller.activeSurvey;
     if (survey == null) return;
-    final path = await _pickSavePath('${survey.name}.csv');
-    if (path == null) return;
 
     setState(() {
       _busy = true;
       _statusMsg = null;
     });
     try {
-      await rust_api.exportSurveyCsv(
-        surveyId: survey.id,
-        outputPath: path,
-        separator: _csvSep,
-        columns: _allCols.where(_csvCols.contains).toList(),
+      final saved = await exportViaTempFile(
+        dialogTitle: 'Enregistrer CSV/TXT',
+        fileName: '${survey.name}.csv',
+        generator: (tmpPath) => rust_api.exportSurveyCsv(
+          surveyId: survey.id,
+          outputPath: tmpPath,
+          separator: _csvSep,
+          columns: _allCols.where(_csvCols.contains).toList(),
+        ),
       );
-      setState(() => _statusMsg = 'CSV/TXT exporté : $path');
+      if (saved != null) setState(() => _statusMsg = 'CSV/TXT exporté : $saved');
     } catch (e) {
       setState(() => _statusMsg = 'Erreur CSV : $e');
     } finally {
@@ -178,20 +180,22 @@ class _ExportDialogState extends State<ExportDialog> {
     final project = widget.controller.activeProject;
     final survey = widget.controller.activeSurvey;
     if (project == null || survey == null) return;
-    final path = await _pickSavePath('${survey.name}.xml');
-    if (path == null) return;
 
     setState(() {
       _busy = true;
       _statusMsg = null;
     });
     try {
-      await rust_api.exportSurveyLandxml(
-        projectName: project.name,
-        surveyId: survey.id,
-        outputPath: path,
+      final saved = await exportViaTempFile(
+        dialogTitle: 'Enregistrer LandXML',
+        fileName: '${survey.name}.xml',
+        generator: (tmpPath) => rust_api.exportSurveyLandxml(
+          projectName: project.name,
+          surveyId: survey.id,
+          outputPath: tmpPath,
+        ),
       );
-      setState(() => _statusMsg = 'LandXML exporté : $path');
+      if (saved != null) setState(() => _statusMsg = 'LandXML exporté : $saved');
     } catch (e) {
       setState(() => _statusMsg = 'Erreur LandXML : $e');
     } finally {
@@ -203,8 +207,6 @@ class _ExportDialogState extends State<ExportDialog> {
     final project = widget.controller.activeProject;
     final survey = widget.controller.activeSurvey;
     if (project == null || survey == null) return;
-    final path = await _pickSavePath('${survey.name}_rapport.pdf');
-    if (path == null) return;
 
     setState(() {
       _busy = true;
@@ -216,17 +218,21 @@ class _ExportDialogState extends State<ExportDialog> {
         warnThresholdMm: 5.0,
         failThresholdMm: 10.0,
       );
-      await PdfReportGenerator.generatePdf(
-        project: project,
-        survey: survey,
-        stations: widget.controller.stations,
-        points: widget.controller.points,
-        cadScene: widget.controller.cadScene,
-        photos: widget.controller.photos,
-        outputPath: path,
-        stationReport: stationReport,
+      final saved = await exportViaTempFile(
+        dialogTitle: 'Enregistrer Rapport PDF',
+        fileName: '${survey.name}_rapport.pdf',
+        generator: (tmpPath) => PdfReportGenerator.generatePdf(
+          project: project,
+          survey: survey,
+          stations: widget.controller.stations,
+          points: widget.controller.points,
+          cadScene: widget.controller.cadScene,
+          photos: widget.controller.photos,
+          outputPath: tmpPath,
+          stationReport: stationReport,
+        ),
       );
-      setState(() => _statusMsg = 'Rapport PDF généré : $path');
+      if (saved != null) setState(() => _statusMsg = 'Rapport PDF généré : $saved');
     } catch (e) {
       setState(() => _statusMsg = 'Erreur PDF : $e');
     } finally {

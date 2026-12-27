@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
@@ -14,7 +13,9 @@ import '../../src/rust/db/sqlite.dart';
 import '../../src/rust/math/facade.dart';
 import '../../src/rust/math/smart_room.dart';
 import '../exports/export_dialog.dart';
+import '../exports/export_helper.dart';
 import '../exports/pdf_report_generator.dart';
+import '../exports/project_zip_exporter.dart';
 import '../photo_measure/photo_measure_view.dart';
 import '../projects/topo_project_controller.dart';
 import '../smart_room/smart_room_models.dart';
@@ -72,16 +73,36 @@ class _MenuExportsViewState extends State<MenuExportsView> {
     final project = widget.controller.activeProject;
     if (project == null) return;
     final safe = project.name.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-    final uri = await FilePicker.saveFile(
+    final saved = await exportViaTempFile(
       dialogTitle: 'Exporter Archive Portable (.distocad)',
       fileName: '$safe.distocad',
-      bytes: Uint8List(0),
+      generator: (tmpPath) =>
+          widget.controller.exportDistocadArchive(project, tmpPath),
     );
-    final path = uri?.toFilePath();
-    if (path == null || path.isEmpty) return;
-    await widget.controller.exportDistocadArchive(project, path);
-    if (mounted) {
-      setState(() => _statusMsg = 'Archive .distocad exportée : $path');
+    if (saved != null && mounted) {
+      setState(() => _statusMsg = 'Archive .distocad exportée : $saved');
+    }
+  }
+
+  Future<void> _exportFullZip() async {
+    final project = widget.controller.activeProject;
+    if (project == null) return;
+    setState(() => _statusMsg = 'Création de l\'archive ZIP complète en cours...');
+    try {
+      final bytes = await ProjectZipExporter.buildFullProjectZipBytes(
+        controller: widget.controller,
+      );
+      final safe = project.name.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+      final saved = await saveExportBytes(
+        dialogTitle: 'Export ZIP Complet du Projet',
+        fileName: '${safe}_complet.zip',
+        bytes: bytes,
+      );
+      if (saved != null && mounted) {
+        setState(() => _statusMsg = 'ZIP complet exporté : $saved');
+      }
+    } catch (e) {
+      if (mounted) setState(() => _statusMsg = 'Erreur ZIP : $e');
     }
   }
 
@@ -89,30 +110,27 @@ class _MenuExportsViewState extends State<MenuExportsView> {
     final project = widget.controller.activeProject;
     final survey = widget.controller.activeSurvey;
     if (project == null || survey == null) return;
-    final uri = await FilePicker.saveFile(
-      dialogTitle: 'Exporter Rapport PDF Complet',
-      fileName: '${survey.name}_rapport.pdf',
-      bytes: Uint8List(0),
-    );
-    final path = uri?.toFilePath();
-    if (path == null || path.isEmpty) return;
     final rep = await rust_api.getStationDeviationReport(
       surveyId: survey.id,
       warnThresholdMm: 5.0,
       failThresholdMm: 10.0,
     );
-    await PdfReportGenerator.generatePdf(
-      project: project,
-      survey: survey,
-      stations: widget.controller.stations,
-      points: widget.controller.points,
-      cadScene: widget.controller.cadScene,
-      photos: widget.controller.photos,
-      outputPath: path,
-      stationReport: rep,
+    final saved = await exportViaTempFile(
+      dialogTitle: 'Exporter Rapport PDF Complet',
+      fileName: '${survey.name}_rapport.pdf',
+      generator: (tmpPath) => PdfReportGenerator.generatePdf(
+        project: project,
+        survey: survey,
+        stations: widget.controller.stations,
+        points: widget.controller.points,
+        cadScene: widget.controller.cadScene,
+        photos: widget.controller.photos,
+        outputPath: tmpPath,
+        stationReport: rep,
+      ),
     );
-    if (mounted) {
-      setState(() => _statusMsg = 'Rapport PDF complet généré : $path');
+    if (saved != null && mounted) {
+      setState(() => _statusMsg = 'Rapport PDF complet généré : $saved');
     }
   }
 
@@ -127,23 +145,22 @@ class _MenuExportsViewState extends State<MenuExportsView> {
     final project = widget.controller.activeProject;
     final survey = widget.controller.activeSurvey;
     if (project == null || survey == null) return;
-    final uri = await FilePicker.saveFile(
+    final rooms = await _loadSmartRooms(survey.id);
+    final saved = await exportViaTempFile(
       dialogTitle: 'PDF Plan seul',
       fileName: '${survey.name}_plan.pdf',
-      bytes: Uint8List(0),
+      generator: (tmpPath) => PdfReportGenerator.generatePlanOnlyPdf(
+        project: project,
+        survey: survey,
+        points: widget.controller.points,
+        cadScene: widget.controller.cadScene,
+        smartRooms: rooms,
+        outputPath: tmpPath,
+      ),
     );
-    final path = uri?.toFilePath();
-    if (path == null || path.isEmpty) return;
-    final rooms = await _loadSmartRooms(survey.id);
-    await PdfReportGenerator.generatePlanOnlyPdf(
-      project: project,
-      survey: survey,
-      points: widget.controller.points,
-      cadScene: widget.controller.cadScene,
-      smartRooms: rooms,
-      outputPath: path,
-    );
-    if (mounted) setState(() => _statusMsg = 'PDF Plan seul généré : $path');
+    if (saved != null && mounted) {
+      setState(() => _statusMsg = 'PDF Plan seul généré : $saved');
+    }
   }
 
   Future<void> _exportPhotoPdf() async {
@@ -156,13 +173,6 @@ class _MenuExportsViewState extends State<MenuExportsView> {
       return;
     }
     final photo = photos.first;
-    final uri = await FilePicker.saveFile(
-      dialogTitle: 'PDF Photo cotée',
-      fileName: '${project.name}_photo.pdf',
-      bytes: Uint8List(0),
-    );
-    final path = uri?.toFilePath();
-    if (path == null || path.isEmpty) return;
     final rawAnn = await rust_api.loadPhotoAnnotations(photoId: photo.id);
     final anns = rawAnn == null
         ? <PhotoAnnotationItem>[]
@@ -170,26 +180,25 @@ class _MenuExportsViewState extends State<MenuExportsView> {
             .whereType<Map<String, dynamic>>()
             .map(PhotoAnnotationItem.fromJson)
             .toList();
-    await PdfReportGenerator.generateAnnotatedPhotoPdf(
-      project: project,
-      photo: photo,
-      annotations: anns,
-      outputPath: path,
+    final saved = await exportViaTempFile(
+      dialogTitle: 'PDF Photo cotée',
+      fileName: '${project.name}_photo.pdf',
+      generator: (tmpPath) => PdfReportGenerator.generateAnnotatedPhotoPdf(
+        project: project,
+        photo: photo,
+        annotations: anns,
+        outputPath: tmpPath,
+      ),
     );
-    if (mounted) setState(() => _statusMsg = 'PDF Photo cotée généré : $path');
+    if (saved != null && mounted) {
+      setState(() => _statusMsg = 'PDF Photo cotée généré : $saved');
+    }
   }
 
   Future<void> _exportTechnicalPdf() async {
     final project = widget.controller.activeProject;
     final survey = widget.controller.activeSurvey;
     if (project == null || survey == null) return;
-    final uri = await FilePicker.saveFile(
-      dialogTitle: 'PDF Rapport Technique',
-      fileName: '${survey.name}_technique.pdf',
-      bytes: Uint8List(0),
-    );
-    final path = uri?.toFilePath();
-    if (path == null || path.isEmpty) return;
     final rep = await rust_api.getStationDeviationReport(
       surveyId: survey.id,
       warnThresholdMm: 5.0,
@@ -202,28 +211,25 @@ class _MenuExportsViewState extends State<MenuExportsView> {
           roomJson: jsonEncode(r.toJson()));
       pairs.add((r, m));
     }
-    await PdfReportGenerator.generateTechnicalReportPdf(
-      project: project,
-      survey: survey,
-      stationReport: rep,
-      roomsWithMetrics: pairs,
-      outputPath: path,
+    final saved = await exportViaTempFile(
+      dialogTitle: 'PDF Rapport Technique',
+      fileName: '${survey.name}_technique.pdf',
+      generator: (tmpPath) => PdfReportGenerator.generateTechnicalReportPdf(
+        project: project,
+        survey: survey,
+        stationReport: rep,
+        roomsWithMetrics: pairs,
+        outputPath: tmpPath,
+      ),
     );
-    if (mounted) {
-      setState(() => _statusMsg = 'PDF Rapport Technique généré : $path');
+    if (saved != null && mounted) {
+      setState(() => _statusMsg = 'PDF Rapport Technique généré : $saved');
     }
   }
 
   Future<void> _exportEntireProjectPdf() async {
     final project = widget.controller.activeProject;
     if (project == null) return;
-    final uri = await FilePicker.saveFile(
-      dialogTitle: 'PDF Projet Entier (Dossier Complet)',
-      fileName: '${project.name}_dossier_complet.pdf',
-      bytes: Uint8List(0),
-    );
-    final path = uri?.toFilePath();
-    if (path == null || path.isEmpty) return;
 
     final surveysData = <({
       SurveyDto survey,
@@ -270,15 +276,19 @@ class _MenuExportsViewState extends State<MenuExportsView> {
       annotatedPhotos.add((ph, anns));
     }
 
-    await PdfReportGenerator.generateFullProjectPdf(
-      project: project,
-      notes: widget.controller.notes,
-      surveysData: surveysData,
-      annotatedPhotos: annotatedPhotos,
-      outputPath: path,
+    final saved = await exportViaTempFile(
+      dialogTitle: 'PDF Projet Entier (Dossier Complet)',
+      fileName: '${project.name}_dossier_complet.pdf',
+      generator: (tmpPath) => PdfReportGenerator.generateFullProjectPdf(
+        project: project,
+        notes: widget.controller.notes,
+        surveysData: surveysData,
+        annotatedPhotos: annotatedPhotos,
+        outputPath: tmpPath,
+      ),
     );
-    if (mounted) {
-      setState(() => _statusMsg = 'PDF Projet Entier généré : $path');
+    if (saved != null && mounted) {
+      setState(() => _statusMsg = 'PDF Projet Entier généré : $saved');
     }
   }
 
@@ -414,6 +424,14 @@ class _MenuExportsViewState extends State<MenuExportsView> {
                     'Transfert complet Mobile ↔ PC (SQLite, photos, notes, codes)',
                 buttonLabel: 'Exporter .distocad',
                 onPressed: _exportArchive,
+              ),
+              _exportCard(
+                icon: Icons.folder_zip_outlined,
+                title: 'Export ZIP Complet',
+                subtitle:
+                    'Tout le projet : .distocad, tous les PDF, DXF, DWG, CSV, LandXML, photos, BDD & logs',
+                buttonLabel: 'Exporter Tout (.zip)',
+                onPressed: _exportFullZip,
               ),
             ],
           ),

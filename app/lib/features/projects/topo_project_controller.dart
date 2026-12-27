@@ -35,6 +35,7 @@ enum ManualEditTool {
   deleteLink,
   measure2Pts,
   areaCalc,
+  photoPoint,
 }
 
 class _UndoAction {

@@ -10,6 +10,7 @@ import '../coding/coding_manager_screen.dart';
 import '../diagnostics/help_screen.dart';
 import '../diagnostics/logs_screen.dart';
 import '../settings/settings_screen.dart';
+import 'gps_address_service.dart';
 import 'project_hub_screen.dart';
 import 'topo_project_controller.dart';
 import '../hardware/disto_hardware_service.dart';
@@ -122,9 +123,33 @@ class _ProjectDashboardScreenState extends State<ProjectDashboardScreen> {
                     ],
                   ),
                   const SizedBox(height: 8),
-                  TextField(
-                    controller: addressCtrl,
-                    decoration: const InputDecoration(labelText: 'Adresse'),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: addressCtrl,
+                          decoration: const InputDecoration(labelText: 'Adresse'),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      FilledButton.tonalIcon(
+                        icon: const Icon(Icons.my_location, size: 18),
+                        label: const Text('GPS'),
+                        onPressed: () async {
+                          try {
+                            final addr =
+                                await GpsAddressService.detectCurrentAddress();
+                            addressCtrl.text = addr;
+                          } catch (e) {
+                            if (ctx.mounted) {
+                              ScaffoldMessenger.of(ctx).showSnackBar(
+                                SnackBar(content: Text('$e')),
+                              );
+                            }
+                          }
+                        },
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 8),
                   TextField(

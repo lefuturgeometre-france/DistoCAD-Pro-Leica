@@ -198,6 +198,18 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
   HelmertResult? _helmertResult;
   String? _calcError;
 
+  // Mode C: Antenna traverse (1 backsight from known setup point)
+  late final TextEditingController _antNameCtrl;
+  late final TextEditingController _antHiCtrl;
+  String? _antSetupKey;
+  String? _antBackKey;
+  final _antHzCtrl = TextEditingController();
+  final _antVCtrl = TextEditingController();
+  final _antDiCtrl = TextEditingController(text: '5.0000');
+  double? _antComputedG0Rad;
+  double? _antDeltaDhMm;
+  double? _antDeltaZMm;
+
   bool get _useGon => SettingsService.instance.angleUnit == AngleUnit.gon;
   String get _angleSym => _useGon ? 'gon' : '°';
   double _degToDisplay(double deg) => _useGon ? deg * 10.0 / 9.0 : deg;
@@ -207,7 +219,22 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
   @override
   void initState() {
     super.initState();
-    _tabCtrl = TabController(length: 2, vsync: this);
+    _tabCtrl = TabController(length: 3, vsync: this);
+    final nextIdx = widget.controller.stations.length + 1;
+    _antNameCtrl = TextEditingController(text: 'S$nextIdx');
+    _antHiCtrl = TextEditingController(
+      text: SettingsService.instance.defaultInstrumentHeight.toStringAsFixed(2),
+    );
+    if (widget.controller.points.isNotEmpty) {
+      _antSetupKey = 'P:${widget.controller.points.last.observationId}';
+    }
+    if (widget.controller.activeStation != null) {
+      _antBackKey = 'S:${widget.controller.activeStation!.id}';
+    } else if (widget.controller.stations.isNotEmpty) {
+      _antBackKey = 'S:${widget.controller.stations.first.id}';
+    }
+    _antHzCtrl.text = _degToDisplay(0.0).toStringAsFixed(3);
+    _antVCtrl.text = _degToDisplay(90.0).toStringAsFixed(3);
     _modeAStation = widget.controller.activeStation ??
         widget.controller.stations.firstOrNull;
     final defaultRefPt = widget.controller.points
@@ -433,6 +460,10 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
       }
       return;
     }
+    if (_tabCtrl.index == 2) {
+      _applyAntennaShot(m.hzDeg, m.vDeg, m.slopeDistM);
+      return;
+    }
     if (_tabCtrl.index != 1 || _sightings.isEmpty) return;
     final targetIdx = (_pendingShotRowIdx != null &&
             _pendingShotRowIdx! < _sightings.length)
@@ -458,6 +489,11 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
     _stationNameCtrl.dispose();
     _hiCtrl.dispose();
     _tolCmCtrl.dispose();
+    _antNameCtrl.dispose();
+    _antHiCtrl.dispose();
+    _antHzCtrl.dispose();
+    _antVCtrl.dispose();
+    _antDiCtrl.dispose();
     for (final s in _sightings) {
       s.dispose();
     }
@@ -734,6 +770,73 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
     if (mounted) Navigator.pop(context);
   }
 
+  void _applyAntennaShot(double hzDeg, double vDeg, double diM) {
+    final setup = _resolveTargetKey(_antSetupKey);
+    final back = _resolveTargetKey(_antBackKey);
+    if (setup == null || back == null) return;
+    _antHzCtrl.text = _degToDisplay(hzDeg).toStringAsFixed(3);
+    _antVCtrl.text = _degToDisplay(vDeg).toStringAsFixed(3);
+    _antDiCtrl.text = diM.toStringAsFixed(4);
+
+    final dx = back.x - setup.x;
+    final dy = back.y - setup.y;
+    final theoDh = math.sqrt(dx * dx + dy * dy);
+    if (theoDh < 1e-6) return;
+    final measDh = diM * math.sin(vDeg * math.pi / 180.0);
+    final theoBearing = math.atan2(dx, dy);
+    var g0 = theoBearing - (hzDeg * math.pi / 180.0);
+    while (g0 < 0) {
+      g0 += 2 * math.pi;
+    }
+    final hi = _parse(_antHiCtrl, 1.5);
+    final calcBackZ =
+        setup.z + hi + diM * math.cos(vDeg * math.pi / 180.0) - back.ht;
+
+    setState(() {
+      _antComputedG0Rad = g0;
+      _antDeltaDhMm = (measDh - theoDh) * 1000.0;
+      _antDeltaZMm = (calcBackZ - back.z) * 1000.0;
+    });
+  }
+
+  Future<void> _measureAntenna() async {
+    try {
+      if (widget.hardware.isSimulated) {
+        final m = await widget.hardware.measureManual(
+          hzDeg: _displayToDeg(_parse(_antHzCtrl, 0.0)),
+          vDeg: _displayToDeg(_parse(_antVCtrl, _degToDisplay(90.0))),
+          slopeDistM: _parse(_antDiCtrl, 5.0),
+        );
+        if (!mounted) return;
+        _applyAntennaShot(m.hzDeg, m.vDeg, m.slopeDistM);
+      } else {
+        await widget.hardware.triggerSingleMeasurement();
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
+      );
+    }
+  }
+
+  Future<void> _applyAntennaStation() async {
+    final setup = _resolveTargetKey(_antSetupKey);
+    final g0 = _antComputedG0Rad;
+    if (setup == null || g0 == null) return;
+    await widget.controller.createStation(
+      name: _antNameCtrl.text.trim().isEmpty
+          ? 'S_ANT'
+          : _antNameCtrl.text.trim(),
+      x: setup.x,
+      y: setup.y,
+      z: setup.z,
+      g0Deg: g0 * 180.0 / math.pi,
+      instrumentHeight: _parse(_antHiCtrl, 1.5),
+    );
+    if (mounted) Navigator.pop(context);
+  }
+
   @override
   Widget build(BuildContext context) {
     final stations = widget.controller.stations;
@@ -751,6 +854,7 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
               tabs: const [
                 Tab(text: 'Existante'),
                 Tab(text: 'Libre (Auto)'),
+                Tab(text: 'Antenne (1 visée)'),
               ],
             ),
             const SizedBox(height: 12),
@@ -1345,6 +1449,182 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
                               ),
                             ),
                           ),
+                      ],
+                    ),
+                  ),
+
+                  // MODE C: Antenne (1 visée arrière)
+                  SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: Colors.blueGrey.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Text(
+                            'Cheminement en antenne (1 visée) : visez d\'abord ce futur emplacement depuis la station précédente, puis installez-vous dessus et faites 1 seule visée arrière vers la station ou un repère connu.',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _antNameCtrl,
+                                decoration: const InputDecoration(
+                                    labelText: 'Nom nouvelle station',
+                                    isDense: true),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            SizedBox(
+                              width: 100,
+                              child: TextField(
+                                controller: _antHiCtrl,
+                                decoration: const InputDecoration(
+                                    labelText: 'hi (m)', isDense: true),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        DropdownButtonFormField<String>(
+                          isExpanded: true,
+                          initialValue: _resolveTargetKey(_antSetupKey) != null
+                              ? _antSetupKey
+                              : null,
+                          decoration: const InputDecoration(
+                            labelText:
+                                'Point connu où vous êtes installé (visé depuis S1)',
+                            isDense: true,
+                          ),
+                          items: [
+                            ...points.map(
+                              (p) => DropdownMenuItem<String>(
+                                value: 'P:${p.observationId}',
+                                child: Text(
+                                  '${p.pointNumber} (${p.x.toStringAsFixed(2)}, ${p.y.toStringAsFixed(2)}, ${p.z.toStringAsFixed(2)})',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ),
+                            ...stations.map(
+                              (s) => DropdownMenuItem<String>(
+                                value: 'S:${s.id}',
+                                child: Text(
+                                  'Station ${s.name} (${s.x.toStringAsFixed(2)}, ${s.y.toStringAsFixed(2)})',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ),
+                          ],
+                          onChanged: (v) => setState(() => _antSetupKey = v),
+                        ),
+                        const SizedBox(height: 8),
+                        DropdownButtonFormField<String>(
+                          isExpanded: true,
+                          initialValue: _resolveTargetKey(_antBackKey) != null
+                              ? _antBackKey
+                              : null,
+                          decoration: const InputDecoration(
+                            labelText:
+                                'Visée arrière connue (Station S1 ou repère)',
+                            isDense: true,
+                          ),
+                          items: [
+                            ...stations.map(
+                              (s) => DropdownMenuItem<String>(
+                                value: 'S:${s.id}',
+                                child: Text(
+                                  'Station ${s.name} (${s.x.toStringAsFixed(2)}, ${s.y.toStringAsFixed(2)})',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ),
+                            ...points.map(
+                              (p) => DropdownMenuItem<String>(
+                                value: 'P:${p.observationId}',
+                                child: Text(
+                                  '${p.pointNumber} (${p.x.toStringAsFixed(2)}, ${p.y.toStringAsFixed(2)})',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ),
+                          ],
+                          onChanged: (v) => setState(() => _antBackKey = v),
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _antHzCtrl,
+                                decoration: InputDecoration(
+                                    labelText: 'Hz ($_angleSym)', isDense: true),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: TextField(
+                                controller: _antVCtrl,
+                                decoration: InputDecoration(
+                                    labelText: 'V ($_angleSym)', isDense: true),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: TextField(
+                                controller: _antDiCtrl,
+                                decoration: const InputDecoration(
+                                    labelText: 'Di (m)', isDense: true),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        FilledButton.tonalIcon(
+                          onPressed: _measureAntenna,
+                          icon: const Icon(Icons.radar, size: 16),
+                          label: const Text('Mesurer la visée arrière'),
+                        ),
+                        if (_antComputedG0Rad != null) ...[
+                          const SizedBox(height: 10),
+                          Card(
+                            child: Padding(
+                              padding: const EdgeInsets.all(10),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'G0 calculé : ${_degToDisplay(_antComputedG0Rad! * 180 / math.pi).toStringAsFixed(4)} $_angleSym',
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.bold),
+                                  ),
+                                  Text(
+                                    'Contrôle distance Dh : ${_antDeltaDhMm!.toStringAsFixed(1)} mm  •  ΔZ : ${_antDeltaZMm!.toStringAsFixed(1)} mm',
+                                    style: TextStyle(
+                                      color: _residualColor(
+                                          _antDeltaDhMm! / 1000.0),
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 12),
+                        FilledButton(
+                          onPressed: _antComputedG0Rad == null
+                              ? null
+                              : _applyAntennaStation,
+                          child: const Text(
+                              'Créer et activer la station en antenne'),
+                        ),
                       ],
                     ),
                   ),

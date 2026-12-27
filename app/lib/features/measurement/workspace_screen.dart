@@ -12,7 +12,6 @@ import '../diagnostics/diagnostics_service.dart';
 import '../diagnostics/help_screen.dart';
 import '../diagnostics/logs_screen.dart';
 import '../hardware/disto_hardware_service.dart';
-import '../photo_measure/photo_measure_view.dart';
 import '../projects/topo_project_controller.dart';
 import '../settings/settings_screen.dart';
 import '../settings/settings_service.dart';
@@ -31,7 +30,6 @@ import 'tachymeter_keypad.dart';
 enum WorkspaceMenu {
   leve,
   smartRoom,
-  photoCotee,
   connexion,
   tempsReel,
   stations,
@@ -89,7 +87,6 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   static const _menuDefs = <(WorkspaceMenu menu, IconData icon, String label)>[
     (WorkspaceMenu.leve, Icons.edit_location_alt_outlined, 'Levé & Codes'),
     (WorkspaceMenu.smartRoom, Icons.meeting_room_outlined, 'Smart Room'),
-    (WorkspaceMenu.photoCotee, Icons.photo_camera_outlined, 'Photo Cotée'),
     (WorkspaceMenu.connexion, Icons.bluetooth, 'Connexion'),
     (WorkspaceMenu.tempsReel, Icons.speed, 'Temps Réel'),
     (WorkspaceMenu.stations, Icons.change_history, 'Stations'),
@@ -403,10 +400,12 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     return switch (mode) {
       WorkspaceViewMode.plan2d => TopoCanvasView(
           controller: widget.controller,
+          hardware: widget.hardware,
           isFacadeMode: false,
         ),
       WorkspaceViewMode.facade => TopoCanvasView(
           controller: widget.controller,
+          hardware: widget.hardware,
           isFacadeMode: true,
         ),
       WorkspaceViewMode.view3d => Topo3DView(controller: widget.controller),
@@ -416,6 +415,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                 Expanded(
                   child: TopoCanvasView(
                     controller: widget.controller,
+                    hardware: widget.hardware,
                     isFacadeMode: false,
                   ),
                 ),
@@ -425,6 +425,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
             )
           : TopoCanvasView(
               controller: widget.controller,
+              hardware: widget.hardware,
               isFacadeMode: false,
             ),
     };
@@ -933,10 +934,6 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     return switch (_activeMenu) {
       WorkspaceMenu.leve => _buildLeveMenu(isWide),
       WorkspaceMenu.smartRoom => SmartRoomView(
-          controller: widget.controller,
-          hardware: widget.hardware,
-        ),
-      WorkspaceMenu.photoCotee => PhotoMeasureView(
           controller: widget.controller,
           hardware: widget.hardware,
         ),

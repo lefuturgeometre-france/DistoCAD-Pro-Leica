@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../src/rust/api/topo_api.dart' as rust_api;
 import '../../src/rust/db/models.dart';
+import '../exports/export_helper.dart';
 import '../hardware/disto_hardware_service.dart';
 import '../projects/topo_project_controller.dart';
 import '../settings/settings_service.dart';
@@ -82,11 +83,13 @@ class PhotoAnnotationItem {
 class PhotoMeasureView extends StatefulWidget {
   final TopoProjectController controller;
   final DistoHardwareService hardware;
+  final ProjectPhotoDto? initialPhoto;
 
   const PhotoMeasureView({
     super.key,
     required this.controller,
     required this.hardware,
+    this.initialPhoto,
   });
 
   @override
@@ -178,7 +181,9 @@ class _PhotoMeasureViewState extends State<PhotoMeasureView> {
   @override
   void initState() {
     super.initState();
-    if (widget.controller.photos.isNotEmpty) {
+    if (widget.initialPhoto != null) {
+      _selectPhoto(widget.initialPhoto!);
+    } else if (widget.controller.photos.isNotEmpty) {
       _selectPhoto(widget.controller.photos.first);
     }
     _measSub = widget.hardware.measurementStream.listen(_onDistoMeasurement);
@@ -268,19 +273,15 @@ class _PhotoMeasureViewState extends State<PhotoMeasureView> {
     final img = await boundary.toImage(pixelRatio: 2.0);
     final bd = await img.toByteData(format: ui.ImageByteFormat.png);
     if (bd == null) return;
-    final uri = await FilePicker.saveFile(
+    final saved = await saveExportBytes(
       dialogTitle: 'Exporter la photo annotée (.png)',
       fileName: 'photo_cotee.png',
       bytes: bd.buffer.asUint8List(),
     );
-    final outPath = uri?.toFilePath();
-    if (outPath != null && outPath.isNotEmpty) {
-      await File(outPath).writeAsBytes(bd.buffer.asUint8List());
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Photo annotée exportée : $outPath')),
-        );
-      }
+    if (saved != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Photo annotée exportée : $saved')),
+      );
     }
   }
 

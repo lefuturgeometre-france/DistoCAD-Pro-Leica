@@ -1,22 +1,31 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/gestures.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/constants.dart';
 import '../../src/rust/db/models.dart';
 import '../../src/rust/importers/dxf_importer.dart';
+import '../hardware/disto_hardware_service.dart';
+import '../hardware/simulated_disto_service.dart';
+import '../photo_measure/photo_measure_view.dart';
 import '../projects/topo_project_controller.dart';
+import 'station_transform_gizmo.dart';
 import 'topo_canvas_painter.dart';
 
 class TopoCanvasView extends StatefulWidget {
   final TopoProjectController controller;
+  final DistoHardwareService? hardware;
   final bool isFacadeMode;
 
   const TopoCanvasView({
     super.key,
     required this.controller,
+    this.hardware,
     this.isFacadeMode = false,
   });
 
@@ -34,27 +43,14 @@ class _TopoCanvasViewState extends State<TopoCanvasView> {
   Offset? _cursorWorld;
   bool _hasCentered = false;
   bool _showFacadeDepth = true;
-  bool _moveActiveStationMode = false;
+  bool _showStationGizmo = false;
   Offset _stationDragWorld = Offset.zero;
   double _stationPreviewRotateRad = 0.0;
-  double _lastScaleRotation = 0.0;
-  bool _twoFingerRotating = false;
+  final List<Offset> _freeMeasurePoints = [];
+  final List<Offset> _freeAreaPoints = [];
   bool _rightMouseRotating = false;
   Offset? _rightMouseLastPos;
-  bool _lockedWarnedThisGesture = false;
   Size _viewportSize = const Size(600, 500);
-
-  void _warnStationLockedOnce() {
-    if (_lockedWarnedThisGesture) return;
-    _lockedWarnedThisGesture = true;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        duration: Duration(seconds: 2),
-        content: Text(
-            'Station verrouillée : déverrouillez-la pour pivoter le nuage de points.'),
-      ),
-    );
-  }
 
   Future<void> _commitStationRotation() async {
     final deltaRad = _stationPreviewRotateRad;
@@ -73,6 +69,39 @@ class _TopoCanvasViewState extends State<TopoCanvasView> {
       newY: st.y,
       newZ: st.z,
       newG0Rad: st.g0Orientation + deltaRad,
+    );
+  }
+
+  Future<void> _commitStationTranslation() async {
+    final delta = _stationDragWorld;
+    if (delta.distance <= 1e-4) {
+      if (_stationDragWorld != Offset.zero) {
+        setState(() => _stationDragWorld = Offset.zero);
+      }
+      return;
+    }
+    final st = widget.controller.activeStation;
+    setState(() => _stationDragWorld = Offset.zero);
+    if (st == null || st.isLocked) return;
+    await widget.controller.moveStationAndPoints(
+      station: st,
+      newX: st.x + delta.dx,
+      newY: st.y + delta.dy,
+      newZ: st.z,
+      newG0Rad: st.g0Orientation,
+    );
+  }
+
+  Future<void> _nudgeActiveStation(double dxDir, double dyDir) async {
+    final st = widget.controller.activeStation;
+    if (st == null || st.isLocked) return;
+    const stepM = 0.05; // 5 cm per tap
+    await widget.controller.moveStationAndPoints(
+      station: st,
+      newX: st.x + dxDir * stepM,
+      newY: st.y + dyDir * stepM,
+      newZ: st.z,
+      newG0Rad: st.g0Orientation,
     );
   }
 
@@ -321,16 +350,21 @@ class _TopoCanvasViewState extends State<TopoCanvasView> {
                             if (!s.isActive) {
                               await widget.controller.selectActiveStation(s);
                             }
-                            setState(() => _moveActiveStationMode = true);
+                            setState(() => _showStationGizmo = true);
                             if (ctx.mounted) Navigator.pop(ctx);
                           },
-                    icon: const Icon(Icons.open_with, size: 16),
-                    label: const Text('Déplacer sur le plan'),
+                    icon: const Icon(Icons.control_camera, size: 16),
+                    label: const Text('Gizmo Déplacer / Pivoter'),
                   ),
                   OutlinedButton.icon(
                     onPressed: () async {
                       await widget.controller
                           .setStationLocked(s, !s.isLocked);
+                      if (s.isLocked && s.isActive) {
+                        setState(() => _showStationGizmo = true);
+                      } else if (!s.isLocked && s.isActive) {
+                        setState(() => _showStationGizmo = false);
+                      }
                       if (ctx.mounted) Navigator.pop(ctx);
                     },
                     icon: Icon(
@@ -431,14 +465,29 @@ class _TopoCanvasViewState extends State<TopoCanvasView> {
     }
 
     if (tool == ManualEditTool.measure2Pts) {
-      if (tappedPt != null) {
-        widget.controller.toggleMeasurePoint(tappedPt.observationId.toInt());
-      }
+      final pt = tappedPt != null
+          ? Offset(tappedPt.x, tappedPt.y)
+          : Offset(world.dx, world.dy);
+      setState(() => _freeMeasurePoints.add(pt));
       return;
     }
 
     if (tool == ManualEditTool.areaCalc) {
-      widget.controller.computeAreaForClosedPolylineAt(world.dx, world.dy);
+      final pt = tappedPt != null
+          ? Offset(tappedPt.x, tappedPt.y)
+          : Offset(world.dx, world.dy);
+      setState(() => _freeAreaPoints.add(pt));
+      return;
+    }
+
+    if (tool == ManualEditTool.photoPoint) {
+      await _addPhotoAtPoint(
+        x: tappedPt?.x ?? world.dx,
+        y: tappedPt?.y ?? world.dy,
+        z: tappedPt?.z ??
+            (widget.controller.activeStation?.z ??
+                AppConstants.defaultStationZ),
+      );
       return;
     }
 
@@ -451,7 +500,132 @@ class _TopoCanvasViewState extends State<TopoCanvasView> {
 
     if (tappedPt != null) {
       widget.controller.selectPoint(tappedPt.observationId.toInt());
+      if (tappedPt.code.toUpperCase() == 'PHOTO') {
+        await _openPhotoForPoint(tappedPt);
+      }
     }
+  }
+
+  Future<void> _addPhotoAtPoint({
+    required double x,
+    required double y,
+    required double z,
+  }) async {
+    String? pickedPath;
+    final isMobile = defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.iOS;
+    if (isMobile) {
+      final src = await showDialog<ImageSource>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Photo au point'),
+          content: const Text('Choisissez la source de la photo :'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Annuler'),
+            ),
+            TextButton.icon(
+              onPressed: () => Navigator.pop(ctx, ImageSource.gallery),
+              icon: const Icon(Icons.photo_library),
+              label: const Text('Galerie'),
+            ),
+            FilledButton.icon(
+              onPressed: () => Navigator.pop(ctx, ImageSource.camera),
+              icon: const Icon(Icons.camera_alt),
+              label: const Text('Caméra'),
+            ),
+          ],
+        ),
+      );
+      if (src == null) return;
+      final xfile = await ImagePicker().pickImage(source: src, imageQuality: 88);
+      pickedPath = xfile?.path;
+    } else {
+      final res = await FilePicker.pickFiles(type: FileType.image);
+      pickedPath = res.firstOrNull?.path;
+    }
+    if (pickedPath == null || !mounted) return;
+
+    final capCtrl = TextEditingController(
+      text: 'Photo ${widget.controller.photos.length + 1}',
+    );
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Légende de la photo'),
+        content: TextField(
+          controller: capCtrl,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Nom / Légende'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Annuler'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Enregistrer'),
+          ),
+        ],
+      ),
+    );
+    final caption = capCtrl.text.trim();
+    capCtrl.dispose();
+    if (ok != true || !mounted) return;
+
+    await widget.controller.importPhotoFromPath(
+      pickedPath,
+      caption.isEmpty ? 'Photo terrain' : caption,
+    );
+    final addedPhoto = widget.controller.photos.lastOrNull;
+    final label = addedPhoto != null
+        ? 'PHOTO:${addedPhoto.id}:${addedPhoto.caption}'
+        : caption;
+    await widget.controller.addManualPoint(
+      pointNumber: widget.controller.nextPointNumber,
+      x: x,
+      y: y,
+      z: z,
+      code: 'PHOTO',
+      label: label,
+    );
+    widget.controller.setManualTool(ManualEditTool.none);
+  }
+
+  Future<void> _openPhotoForPoint(MeasuredPointDto pt) async {
+    ProjectPhotoDto? target;
+    if (pt.label.startsWith('PHOTO:')) {
+      final parts = pt.label.split(':');
+      if (parts.length >= 2) {
+        final pid = int.tryParse(parts[1]);
+        target = widget.controller.photos
+            .where((p) => p.id.toInt() == pid)
+            .firstOrNull;
+      }
+    }
+    target ??= widget.controller.photos.lastOrNull;
+    if (target == null || !mounted) return;
+    final hw = widget.hardware ?? SimulatedDistoService();
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          appBar: AppBar(
+            title: Text(
+              target!.caption.isEmpty
+                  ? 'Photo ${pt.pointNumber}'
+                  : target.caption,
+            ),
+          ),
+          body: PhotoMeasureView(
+            controller: widget.controller,
+            hardware: hw,
+            initialPhoto: target,
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _showManualPointDialog({
@@ -815,16 +989,13 @@ class _TopoCanvasViewState extends State<TopoCanvasView> {
                       (event.buttons & kSecondaryMouseButton) != 0) {
                     _rightMouseRotating = true;
                     _rightMouseLastPos = event.localPosition;
-                    _lockedWarnedThisGesture = false;
                     setState(() => _stationPreviewRotateRad = 0.0);
                   }
                 },
                 onPointerMove: (event) {
                   if (!_rightMouseRotating || _rightMouseLastPos == null) return;
                   final st = widget.controller.activeStation;
-                  if (st == null) return;
-                  if (st.isLocked) {
-                    _warnStationLockedOnce();
+                  if (st == null || st.isLocked) {
                     return;
                   }
                   final stPos = _worldToScreen(st.x, st.y, _viewportSize);
@@ -874,44 +1045,9 @@ class _TopoCanvasViewState extends State<TopoCanvasView> {
                     onTapUp: _handleTapUp,
                     onScaleStart: (_) {
                       _scaleStartPpm = _pixelsPerMeter;
-                      _stationDragWorld = Offset.zero;
-                      _lastScaleRotation = 0.0;
-                      _twoFingerRotating = false;
-                      _lockedWarnedThisGesture = false;
                     },
                     onScaleUpdate: (details) {
                       if (_rightMouseRotating) return;
-                      final st = widget.controller.activeStation;
-                      if (!widget.isFacadeMode &&
-                          details.pointerCount >= 2 &&
-                          (_twoFingerRotating ||
-                              details.rotation.abs() > 0.05)) {
-                        _twoFingerRotating = true;
-                        final deltaRot = details.rotation - _lastScaleRotation;
-                        _lastScaleRotation = details.rotation;
-                        if (st != null) {
-                          if (st.isLocked) {
-                            _warnStationLockedOnce();
-                          } else {
-                            setState(() {
-                              _stationPreviewRotateRad += deltaRot;
-                            });
-                          }
-                        }
-                      }
-                      if (_moveActiveStationMode &&
-                          st != null &&
-                          !st.isLocked &&
-                          details.pointerCount == 1 &&
-                          (details.scale - 1.0).abs() <= 0.001) {
-                        setState(() {
-                          _stationDragWorld += Offset(
-                            details.focalPointDelta.dx / _pixelsPerMeter,
-                            -details.focalPointDelta.dy / _pixelsPerMeter,
-                          );
-                        });
-                        return;
-                      }
                       setState(() {
                         if ((details.scale - 1.0).abs() > 0.001) {
                           _pixelsPerMeter =
@@ -924,23 +1060,7 @@ class _TopoCanvasViewState extends State<TopoCanvasView> {
                       });
                     },
                     onScaleEnd: (_) async {
-                      _twoFingerRotating = false;
                       await _commitStationRotation();
-                      final st = widget.controller.activeStation;
-                      if (_moveActiveStationMode &&
-                          st != null &&
-                          !st.isLocked &&
-                          _stationDragWorld.distance > 1e-4) {
-                        final delta = _stationDragWorld;
-                        _stationDragWorld = Offset.zero;
-                        await widget.controller.moveStationAndPoints(
-                          station: st,
-                          newX: st.x + delta.dx,
-                          newY: st.y + delta.dy,
-                          newZ: st.z,
-                          newG0Rad: st.g0Orientation,
-                        );
-                      }
                     },
                     child: CustomPaint(
                       size: _viewportSize,
@@ -968,11 +1088,64 @@ class _TopoCanvasViewState extends State<TopoCanvasView> {
                         liveLaserPoint: widget.controller.liveLaserPoint,
                         facadePlane: widget.controller.facadePlane,
                         stationPreviewRotationRad: _stationPreviewRotateRad,
+                        stationPreviewDragWorld: _stationDragWorld,
+                        freeMeasurePoints: _freeMeasurePoints,
+                        freeAreaPoints: _freeAreaPoints,
                       ),
                     ),
                   ),
                 ),
               ),
+              if (!widget.isFacadeMode &&
+                  _showStationGizmo &&
+                  widget.controller.activeStation != null &&
+                  !widget.controller.activeStation!.isLocked)
+                StationTransformGizmo(
+                  screenCenter: _worldToScreen(
+                    widget.controller.activeStation!.x,
+                    widget.controller.activeStation!.y,
+                    _viewportSize,
+                  ),
+                  previewRotationRad: _stationPreviewRotateRad,
+                  previewDragScreen: Offset(
+                    _stationDragWorld.dx * _pixelsPerMeter,
+                    -_stationDragWorld.dy * _pixelsPerMeter,
+                  ),
+                  onRotateDelta: (d) =>
+                      setState(() => _stationPreviewRotateRad += d),
+                  onRotateEnd: _commitStationRotation,
+                  onTranslateDelta: (screenDelta) {
+                    setState(() {
+                      _stationDragWorld += Offset(
+                        screenDelta.dx / _pixelsPerMeter,
+                        -screenDelta.dy / _pixelsPerMeter,
+                      );
+                    });
+                  },
+                  onTranslateEnd: _commitStationTranslation,
+                  onNudge: _nudgeActiveStation,
+                ),
+              if ((tool == ManualEditTool.measure2Pts &&
+                      _freeMeasurePoints.isNotEmpty) ||
+                  (tool == ManualEditTool.areaCalc &&
+                      _freeAreaPoints.isNotEmpty))
+                Positioned(
+                  bottom: 14,
+                  right: 14,
+                  child: FilledButton.tonalIcon(
+                    onPressed: () {
+                      setState(() {
+                        if (tool == ManualEditTool.measure2Pts) {
+                          _freeMeasurePoints.clear();
+                        } else {
+                          _freeAreaPoints.clear();
+                        }
+                      });
+                    },
+                    icon: const Icon(Icons.clear, size: 16),
+                    label: const Text('Effacer mesure'),
+                  ),
+                ),
               if (_stationPreviewRotateRad.abs() > 1e-4)
                 Positioned(
                   top: 12,
@@ -1122,7 +1295,18 @@ class _TopoCanvasViewState extends State<TopoCanvasView> {
                                 ),
                               ),
                               ChoiceChip(
-                                label: const Text('Mesure 2 pts',
+                                label: const Text('Photo',
+                                    style: TextStyle(fontSize: 11)),
+                                selected: tool == ManualEditTool.photoPoint,
+                                visualDensity: VisualDensity.compact,
+                                onSelected: (v) => widget.controller.setManualTool(
+                                  v
+                                      ? ManualEditTool.photoPoint
+                                      : ManualEditTool.none,
+                                ),
+                              ),
+                              ChoiceChip(
+                                label: const Text('Mesure',
                                     style: TextStyle(fontSize: 11)),
                                 selected: tool == ManualEditTool.measure2Pts,
                                 visualDensity: VisualDensity.compact,
@@ -1148,17 +1332,17 @@ class _TopoCanvasViewState extends State<TopoCanvasView> {
                                   label: Text(
                                     widget.controller.activeStation!.isLocked
                                         ? 'Station 🔒'
-                                        : 'Dépl. Station',
+                                        : 'Gizmo Station',
                                     style: const TextStyle(fontSize: 11),
                                   ),
-                                  selected: _moveActiveStationMode &&
+                                  selected: _showStationGizmo &&
                                       !widget.controller.activeStation!.isLocked,
                                   visualDensity: VisualDensity.compact,
                                   onSelected: widget
                                           .controller.activeStation!.isLocked
                                       ? null
                                       : (v) => setState(
-                                            () => _moveActiveStationMode = v,
+                                            () => _showStationGizmo = v,
                                           ),
                                 ),
                             ],

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -143,12 +144,44 @@ class _MenuStakeoutViewState extends State<MenuStakeoutView> {
 
   Widget _buildTargetList(BuildContext context) {
     final q = _search.trim().toLowerCase();
-    final pts = widget.controller.points.where((p) {
+    final stationTargets = widget.controller.stations
+        .where((s) => s.id != widget.controller.activeStation?.id)
+        .map(
+          (s) => MeasuredPointDto(
+            observationId: -s.id,
+            projectId: s.projectId,
+            surveyId: s.surveyId,
+            stationId: s.id,
+            pointNumber: 'Station ${s.name}',
+            hzRad: 0,
+            vRad: math.pi / 2,
+            slopeDist: 0,
+            targetHeight: 0,
+            x: s.x,
+            y: s.y,
+            z: s.z,
+            code: 'STATION',
+            label: s.isLocked ? 'Verrouillée' : 'Libre',
+            mode: 'PLAN',
+            isReferencePoint: true,
+            timestamp: '',
+          ),
+        )
+        .where((p) {
       if (q.isEmpty) return true;
       return p.pointNumber.toLowerCase().contains(q) ||
           p.code.toLowerCase().contains(q) ||
           p.label.toLowerCase().contains(q);
     }).toList();
+    final pts = [
+      ...widget.controller.points.where((p) {
+        if (q.isEmpty) return true;
+        return p.pointNumber.toLowerCase().contains(q) ||
+            p.code.toLowerCase().contains(q) ||
+            p.label.toLowerCase().contains(q);
+      }),
+      ...stationTargets,
+    ];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

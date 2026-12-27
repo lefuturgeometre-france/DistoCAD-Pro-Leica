@@ -10,7 +10,9 @@ import '../../core/constants.dart';
 import '../../src/rust/db/models.dart';
 import '../hardware/disto_hardware_service.dart';
 import '../measurement/workspace_screen.dart';
+import '../photo_measure/photo_measure_view.dart';
 import '../stations/station_report_dialog.dart';
+import 'gps_address_service.dart';
 import 'topo_project_controller.dart';
 
 class ProjectHubScreen extends StatefulWidget {
@@ -161,6 +163,25 @@ class _ProjectHubScreenState extends State<ProjectHubScreen>
     await widget.controller.importPhotoFromPath(picked.path, caption);
   }
 
+  Future<void> _openPhotoAnnotator(ProjectPhotoDto ph) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          appBar: AppBar(
+            title: Text(
+              ph.caption.isEmpty ? 'Photo annotée #${ph.id}' : ph.caption,
+            ),
+          ),
+          body: PhotoMeasureView(
+            controller: widget.controller,
+            hardware: widget.hardware,
+            initialPhoto: ph,
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _importPhotoFile() async {
     final result = await FilePicker.pickFiles(
       type: FileType.image,
@@ -216,9 +237,33 @@ class _ProjectHubScreenState extends State<ProjectHubScreen>
                     decoration: const InputDecoration(labelText: 'Client'),
                   ),
                   const SizedBox(height: 8),
-                  TextField(
-                    controller: addressCtrl,
-                    decoration: const InputDecoration(labelText: 'Adresse'),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: addressCtrl,
+                          decoration: const InputDecoration(labelText: 'Adresse'),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      FilledButton.tonalIcon(
+                        icon: const Icon(Icons.my_location, size: 18),
+                        label: const Text('GPS'),
+                        onPressed: () async {
+                          try {
+                            final addr =
+                                await GpsAddressService.detectCurrentAddress();
+                            addressCtrl.text = addr;
+                          } catch (e) {
+                            if (ctx.mounted) {
+                              ScaffoldMessenger.of(ctx).showSnackBar(
+                                SnackBar(content: Text('$e')),
+                              );
+                            }
+                          }
+                        },
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 8),
                   TextField(
@@ -467,12 +512,15 @@ class _ProjectHubScreenState extends State<ProjectHubScreen>
                                         CrossAxisAlignment.stretch,
                                     children: [
                                       Expanded(
-                                        child: File(ph.filePath).existsSync()
-                                            ? Image.file(
-                                                File(ph.filePath),
-                                                fit: BoxFit.cover,
-                                              )
-                                            : const Icon(Icons.broken_image),
+                                        child: InkWell(
+                                          onTap: () => _openPhotoAnnotator(ph),
+                                          child: File(ph.filePath).existsSync()
+                                              ? Image.file(
+                                                  File(ph.filePath),
+                                                  fit: BoxFit.cover,
+                                                )
+                                              : const Icon(Icons.broken_image),
+                                        ),
                                       ),
                                       Padding(
                                         padding: const EdgeInsets.symmetric(
@@ -491,6 +539,15 @@ class _ProjectHubScreenState extends State<ProjectHubScreen>
                                                 style: const TextStyle(
                                                     fontSize: 12),
                                               ),
+                                            ),
+                                            IconButton(
+                                              tooltip: 'Annoter / Coter',
+                                              icon: const Icon(
+                                                Icons.straighten,
+                                                size: 16,
+                                              ),
+                                              onPressed: () =>
+                                                  _openPhotoAnnotator(ph),
                                             ),
                                             IconButton(
                                               tooltip: 'Renommer',
