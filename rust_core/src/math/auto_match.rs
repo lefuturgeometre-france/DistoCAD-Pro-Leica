@@ -45,10 +45,6 @@ fn dist2d(ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
     ((ax - bx).powi(2) + (ay - by).powi(2)).sqrt()
 }
 
-fn dist3d(ax: f64, ay: f64, az: f64, bx: f64, by: f64, bz: f64) -> f64 {
-    ((ax - bx).powi(2) + (ay - by).powi(2) + (az - bz).powi(2)).sqrt()
-}
-
 fn cross2d(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64) -> f64 {
     (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
 }
@@ -78,12 +74,10 @@ pub fn auto_match_references(
     let d12_2d = dist2d(l1.0, l1.1, l2.0, l2.1);
     let d02_2d = dist2d(l0.0, l0.1, l2.0, l2.1);
 
-    let d01_3d = dist3d(l0.0, l0.1, l0.2, l1.0, l1.1, l1.2);
-    let d12_3d = dist3d(l1.0, l1.1, l1.2, l2.0, l2.1, l2.2);
-    let d02_3d = dist3d(l0.0, l0.1, l0.2, l2.0, l2.1, l2.2);
-
     let local_cross = cross2d(l0.0, l0.1, l1.0, l1.1, l2.0, l2.1);
-    let tol_3d = tolerance_m * 1.5;
+    // Allow slightly wider triangle pre-filter so Z/height differences don't reject valid 2D matches;
+    // exact 2D RMS is still enforced by `init_helmert.rms_xy <= tolerance_m`.
+    let tri_tol = (tolerance_m * 2.5).max(0.05);
 
     let mut best: Option<(f64, AutoMatchResult)> = None;
 
@@ -92,10 +86,7 @@ pub fn auto_match_references(
             if ia == ib {
                 continue;
             }
-            if (dist2d(a.x, a.y, b.x, b.y) - d01_2d).abs() > tolerance_m {
-                continue;
-            }
-            if (dist3d(a.x, a.y, a.z, b.x, b.y, b.z) - d01_3d).abs() > tol_3d {
+            if (dist2d(a.x, a.y, b.x, b.y) - d01_2d).abs() > tri_tol {
                 continue;
             }
 
@@ -103,22 +94,16 @@ pub fn auto_match_references(
                 if ic == ia || ic == ib {
                     continue;
                 }
-                if (dist2d(b.x, b.y, c.x, c.y) - d12_2d).abs() > tolerance_m {
+                if (dist2d(b.x, b.y, c.x, c.y) - d12_2d).abs() > tri_tol {
                     continue;
                 }
-                if (dist2d(a.x, a.y, c.x, c.y) - d02_2d).abs() > tolerance_m {
-                    continue;
-                }
-                if (dist3d(b.x, b.y, b.z, c.x, c.y, c.z) - d12_3d).abs() > tol_3d {
-                    continue;
-                }
-                if (dist3d(a.x, a.y, a.z, c.x, c.y, c.z) - d02_3d).abs() > tol_3d {
+                if (dist2d(a.x, a.y, c.x, c.y) - d02_2d).abs() > tri_tol {
                     continue;
                 }
 
-                // Preserve triangle orientation (chirality)
+                // Preserve triangle orientation (chirality) when clearly non-collinear
                 let cand_cross = cross2d(a.x, a.y, b.x, b.y, c.x, c.y);
-                if local_cross.abs() > 1e-4 && cand_cross * local_cross <= 0.0 {
+                if local_cross.abs() > 0.1 && cand_cross * local_cross <= 0.0 {
                     continue;
                 }
 
@@ -210,7 +195,7 @@ pub fn auto_match_references(
                     compute_helmert_resection(&final_refs, instrument_height, false)
                 {
                     if final_helmert.rms_xy <= tolerance_m {
-                        let score = final_helmert.rms_xy + final_helmert.rms_z * 0.25;
+                        let score = final_helmert.rms_xy + final_helmert.rms_z * 0.05;
                         if best.as_ref().is_none_or(|(b_score, _)| score < *b_score) {
                             let matches = paired
                                 .iter()

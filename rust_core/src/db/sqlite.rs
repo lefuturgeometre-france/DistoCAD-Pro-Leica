@@ -128,7 +128,7 @@ pub(crate) fn setup_schema(conn: &mut Connection) -> Result<(), String> {
             calc_y REAL NOT NULL DEFAULT 0.0,
             calc_z REAL NOT NULL DEFAULT 0.0,
             calc_g0_orientation REAL NOT NULL DEFAULT 0.0,
-            is_locked INTEGER NOT NULL DEFAULT 0,
+            is_locked INTEGER NOT NULL DEFAULT 1,
             FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
         );
 
@@ -1067,7 +1067,7 @@ pub(crate) fn create_station_on(
 
     conn.execute(
         "INSERT INTO stations (project_id, survey_id, name, x, y, z, g0_orientation, instrument_height, is_active, calc_x, calc_y, calc_z, calc_g0_orientation, is_locked)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?4, ?5, ?6, ?7, 0)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?4, ?5, ?6, ?7, 1)",
         params![
             project_id,
             survey_id,
@@ -1098,7 +1098,7 @@ pub(crate) fn create_station_on(
         calc_y: y,
         calc_z: z,
         calc_g0_orientation: g0_orientation,
-        is_locked: false,
+        is_locked: true,
     })
 }
 
@@ -3039,7 +3039,7 @@ mod multi_facade_tests {
         .unwrap();
         let survey = create_survey_on(&mut conn, proj.id, "RDC", "PLAN").unwrap();
         let st = create_station_on(&mut conn, proj.id, survey.id, "S1", 100.0, 200.0, 10.0, 0.0, 1.5, true).unwrap();
-        assert!(!st.is_locked);
+        assert!(st.is_locked);
         assert!((st.calc_x - 100.0).abs() < 1e-6);
 
         let pt = add_observation_on(

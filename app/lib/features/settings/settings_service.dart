@@ -64,7 +64,7 @@ class SettingsService extends ChangeNotifier {
   LengthUnit lengthUnit = LengthUnit.m;
   int decimals = 3;
   AreaUnit areaUnit = AreaUnit.m2;
-  AngleUnit angleUnit = AngleUnit.degrees;
+  AngleUnit angleUnit = AngleUnit.gon;
   bool slopeInPercent = true;
 
   // 4. Paramètres Chantier
@@ -311,5 +311,5 @@ class SettingsService extends ChangeNotifier {
       v == 'sqFt' ? AreaUnit.sqFt : AreaUnit.m2;
 
   static AngleUnit _parseAngleUnit(String? v) =>
-      v == 'gon' ? AngleUnit.gon : AngleUnit.degrees;
+      v == 'degrees' ? AngleUnit.degrees : AngleUnit.gon;
 }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +11,45 @@ import '../../src/rust/math/auto_match.dart';
 import '../../src/rust/math/helmert.dart';
 import '../hardware/disto_hardware_service.dart';
 import '../projects/topo_project_controller.dart';
+import '../settings/settings_service.dart';
+
+class _SavedSightingData {
+  String hzText;
+  String vText;
+  String diText;
+  String htText;
+  bool measured;
+  String? matchedLabel;
+  int? manualPointId;
+
+  _SavedSightingData({
+    required this.hzText,
+    required this.vText,
+    required this.diText,
+    required this.htText,
+    this.measured = false,
+    this.matchedLabel,
+    this.manualPointId,
+  });
+}
+
+class _FreeStationDraft {
+  String stationName;
+  String hiText;
+  String tolCmText;
+  bool manualMode;
+  int nextAutoFillIdx;
+  List<_SavedSightingData> sightings;
+
+  _FreeStationDraft({
+    required this.stationName,
+    required this.hiText,
+    required this.tolCmText,
+    this.manualMode = false,
+    this.nextAutoFillIdx = 0,
+    required this.sightings,
+  });
+}
 
 class _AutoSightingRow {
   final TextEditingController hzCtrl;
@@ -18,13 +58,21 @@ class _AutoSightingRow {
   final TextEditingController htCtrl;
   bool measured = false;
   String? matchedLabel;
+  int? manualPointId;
 
-  _AutoSightingRow({double hz = 0.0, double v = 90.0, double di = 5.0})
-      : hzCtrl = TextEditingController(text: hz.toStringAsFixed(2)),
-        vCtrl = TextEditingController(text: v.toStringAsFixed(2)),
-        diCtrl = TextEditingController(text: di.toStringAsFixed(4)),
+  _AutoSightingRow({
+    String hz = '0.000',
+    String v = '100.000',
+    String di = '5.0000',
+    String? ht,
+    this.measured = false,
+    this.matchedLabel,
+    this.manualPointId,
+  })  : hzCtrl = TextEditingController(text: hz),
+        vCtrl = TextEditingController(text: v),
+        diCtrl = TextEditingController(text: di),
         htCtrl = TextEditingController(
-          text: AppConstants.defaultTargetHeight.toStringAsFixed(2),
+          text: ht ?? AppConstants.defaultTargetHeight.toStringAsFixed(2),
         );
 
   void dispose() {
@@ -51,31 +99,37 @@ class HelmertResectionDialog extends StatefulWidget {
 
 class _HelmertResectionDialogState extends State<HelmertResectionDialog>
     with SingleTickerProviderStateMixin {
+  static final Map<int, _FreeStationDraft> _draftsBySurvey = {};
+
   late final TabController _tabCtrl;
+  StreamSubscription<RawDistoMeasurement>? _measSub;
 
   // Mode A: Return to existing station
   StationDto? _modeAStation;
   MeasuredPointDto? _modeARefPoint;
-  final _modeAHzCtrl = TextEditingController(text: '0.00');
-  final _modeAVCtrl = TextEditingController(text: '90.00');
+  final _modeAHzCtrl = TextEditingController();
+  final _modeAVCtrl = TextEditingController();
   final _modeADiCtrl = TextEditingController(text: '5.0000');
   double? _modeANewG0Rad;
   double? _modeADeltaG0Deg;
   double? _modeADeltaDistMm;
 
-  // Mode B: Free station + Auto-match 3+ references
+  // Mode B: Free station (Auto or Manual)
   late final TextEditingController _stationNameCtrl;
-  final _hiCtrl = TextEditingController(
-    text: AppConstants.defaultInstrumentHeight.toStringAsFixed(2),
-  );
-  final _tolCmCtrl = TextEditingController(text: '2.0');
-  final List<_AutoSightingRow> _sightings = [
-    _AutoSightingRow(),
-    _AutoSightingRow(),
-    _AutoSightingRow(),
-  ];
+  late final TextEditingController _hiCtrl;
+  late final TextEditingController _tolCmCtrl;
+  final List<_AutoSightingRow> _sightings = [];
+  bool _manualMode = false;
+  int _nextAutoFillIdx = 0;
+  int? _pendingShotRowIdx;
   HelmertResult? _helmertResult;
   String? _calcError;
+
+  bool get _useGon => SettingsService.instance.angleUnit == AngleUnit.gon;
+  String get _angleSym => _useGon ? 'gon' : '°';
+  double _degToDisplay(double deg) => _useGon ? deg * 10.0 / 9.0 : deg;
+  double _displayToDeg(double val) => _useGon ? val * 0.9 : val;
+  double _displayToRad(double val) => _displayToDeg(val) * math.pi / 180.0;
 
   @override
   void initState() {
@@ -87,13 +141,89 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
             .where((p) => p.isReferencePoint)
             .firstOrNull ??
         widget.controller.points.firstOrNull;
+    _modeAHzCtrl.text = _degToDisplay(0.0).toStringAsFixed(3);
+    _modeAVCtrl.text = _degToDisplay(90.0).toStringAsFixed(3);
 
-    final nextIdx = widget.controller.stations.length + 1;
-    _stationNameCtrl = TextEditingController(text: 'S$nextIdx');
+    final sid = widget.controller.activeSurvey?.id.toInt() ?? 0;
+    final draft = _draftsBySurvey[sid];
+    if (draft != null && draft.sightings.isNotEmpty) {
+      _stationNameCtrl = TextEditingController(text: draft.stationName);
+      _hiCtrl = TextEditingController(text: draft.hiText);
+      _tolCmCtrl = TextEditingController(text: draft.tolCmText);
+      _manualMode = draft.manualMode;
+      _nextAutoFillIdx = draft.nextAutoFillIdx % draft.sightings.length;
+      for (final s in draft.sightings) {
+        _sightings.add(_AutoSightingRow(
+          hz: s.hzText,
+          v: s.vText,
+          di: s.diText,
+          ht: s.htText,
+          measured: s.measured,
+          matchedLabel: s.matchedLabel,
+          manualPointId: s.manualPointId,
+        ));
+      }
+    } else {
+      final nextIdx = widget.controller.stations.length + 1;
+      _stationNameCtrl = TextEditingController(text: 'S$nextIdx');
+      _hiCtrl = TextEditingController(
+        text: SettingsService.instance.defaultInstrumentHeight.toStringAsFixed(2),
+      );
+      _tolCmCtrl = TextEditingController(text: '2.0');
+      final defHz = _degToDisplay(0.0).toStringAsFixed(3);
+      final defV = _degToDisplay(90.0).toStringAsFixed(3);
+      for (var i = 0; i < 3; i++) {
+        _sightings.add(_AutoSightingRow(hz: defHz, v: defV));
+      }
+    }
+
+    _measSub = widget.hardware.measurementStream.listen(_onDistoMeasurement);
+  }
+
+  void _saveDraft() {
+    final sid = widget.controller.activeSurvey?.id.toInt() ?? 0;
+    _draftsBySurvey[sid] = _FreeStationDraft(
+      stationName: _stationNameCtrl.text,
+      hiText: _hiCtrl.text,
+      tolCmText: _tolCmCtrl.text,
+      manualMode: _manualMode,
+      nextAutoFillIdx: _nextAutoFillIdx,
+      sightings: _sightings
+          .map((s) => _SavedSightingData(
+                hzText: s.hzCtrl.text,
+                vText: s.vCtrl.text,
+                diText: s.diCtrl.text,
+                htText: s.htCtrl.text,
+                measured: s.measured,
+                matchedLabel: s.matchedLabel,
+                manualPointId: s.manualPointId,
+              ))
+          .toList(),
+    );
+  }
+
+  void _onDistoMeasurement(RawDistoMeasurement m) {
+    if (!mounted || _tabCtrl.index != 1 || _sightings.isEmpty) return;
+    final targetIdx = (_pendingShotRowIdx != null &&
+            _pendingShotRowIdx! < _sightings.length)
+        ? _pendingShotRowIdx!
+        : (_nextAutoFillIdx % _sightings.length);
+    _pendingShotRowIdx = null;
+    final row = _sightings[targetIdx];
+    setState(() {
+      row.hzCtrl.text = _degToDisplay(m.hzDeg).toStringAsFixed(3);
+      row.vCtrl.text = _degToDisplay(m.vDeg).toStringAsFixed(3);
+      row.diCtrl.text = m.slopeDistM.toStringAsFixed(4);
+      row.measured = true;
+      _nextAutoFillIdx = (targetIdx + 1) % _sightings.length;
+    });
+    _saveDraft();
   }
 
   @override
   void dispose() {
+    _saveDraft();
+    _measSub?.cancel();
     _tabCtrl.dispose();
     _modeAHzCtrl.dispose();
     _modeAVCtrl.dispose();
@@ -180,18 +310,30 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
     if (mounted) Navigator.pop(context);
   }
 
-  Future<void> _measureSighting(_AutoSightingRow row) async {
+  Future<void> _measureSighting(int idx) async {
+    final row = _sightings[idx];
     try {
-      final m = await widget.hardware.measureManual(
-        hzDeg: _parse(row.hzCtrl, 0.0),
-        vDeg: _parse(row.vCtrl, 90.0),
-        slopeDistM: _parse(row.diCtrl, 5.0),
-      );
-      row.hzCtrl.text = m.hzDeg.toStringAsFixed(2);
-      row.vCtrl.text = m.vDeg.toStringAsFixed(2);
-      row.diCtrl.text = m.slopeDistM.toStringAsFixed(4);
-      setState(() => row.measured = true);
+      if (widget.hardware.isSimulated) {
+        final m = await widget.hardware.measureManual(
+          hzDeg: _displayToDeg(_parse(row.hzCtrl, 0.0)),
+          vDeg: _displayToDeg(_parse(row.vCtrl, _degToDisplay(90.0))),
+          slopeDistM: _parse(row.diCtrl, 5.0),
+        );
+        if (!mounted) return;
+        setState(() {
+          row.hzCtrl.text = _degToDisplay(m.hzDeg).toStringAsFixed(3);
+          row.vCtrl.text = _degToDisplay(m.vDeg).toStringAsFixed(3);
+          row.diCtrl.text = m.slopeDistM.toStringAsFixed(4);
+          row.measured = true;
+          _nextAutoFillIdx = (idx + 1) % _sightings.length;
+        });
+        _saveDraft();
+      } else {
+        setState(() => _pendingShotRowIdx = idx);
+        await widget.hardware.triggerSingleMeasurement();
+      }
     } catch (e) {
+      _pendingShotRowIdx = null;
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
@@ -199,7 +341,56 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
     }
   }
 
-  Future<void> _runAutoMatch() async {
+  Future<void> _runFreeStationCalc() async {
+    if (_manualMode) {
+      final pts = widget.controller.points;
+      final refs = <HelmertReferenceInput>[];
+      for (var i = 0; i < _sightings.length; i++) {
+        final r = _sightings[i];
+        if (!r.measured || r.manualPointId == null) continue;
+        final pt = pts
+            .where((p) => p.observationId.toInt() == r.manualPointId)
+            .firstOrNull;
+        if (pt == null) continue;
+        r.matchedLabel = pt.pointNumber;
+        refs.add(HelmertReferenceInput(
+          label: pt.pointNumber,
+          knownX: pt.x,
+          knownY: pt.y,
+          knownZ: pt.z,
+          hzRad: _displayToRad(_parse(r.hzCtrl, 0.0)),
+          vRad: _displayToRad(_parse(r.vCtrl, _degToDisplay(90.0))),
+          slopeDist: _parse(r.diCtrl, 1.0),
+          targetHeight: _parse(r.htCtrl, 1.5),
+        ));
+      }
+      if (refs.length < 2) {
+        setState(() {
+          _calcError =
+              'En mode Manuel, mesurez et sélectionnez au moins 2 points de référence.';
+          _helmertResult = null;
+        });
+        return;
+      }
+      try {
+        final res = await rust_api.computeHelmertResection(
+          references: refs,
+          instrumentHeight: _parse(_hiCtrl, 1.5),
+          useScale: false,
+        );
+        setState(() {
+          _helmertResult = res;
+          _calcError = null;
+        });
+      } catch (e) {
+        setState(() {
+          _helmertResult = null;
+          _calcError = e.toString();
+        });
+      }
+      return;
+    }
+
     final inputs = <AutoMatchSighting>[];
     for (var i = 0; i < _sightings.length; i++) {
       final r = _sightings[i];
@@ -207,8 +398,8 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
       inputs.add(
         AutoMatchSighting(
           sightingIndex: i + 1,
-          hzRad: _parse(r.hzCtrl, 0.0) * math.pi / 180.0,
-          vRad: _parse(r.vCtrl, 90.0) * math.pi / 180.0,
+          hzRad: _displayToRad(_parse(r.hzCtrl, 0.0)),
+          vRad: _displayToRad(_parse(r.vCtrl, _degToDisplay(90.0))),
           slopeDist: _parse(r.diCtrl, 1.0),
           targetHeight: _parse(r.htCtrl, 1.5),
         ),
@@ -495,20 +686,51 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
                             OutlinedButton.icon(
                               onPressed: () {
                                 setState(() {
-                                  _sightings.add(_AutoSightingRow());
+                                  _sightings.add(_AutoSightingRow(
+                                    hz: _degToDisplay(0.0).toStringAsFixed(3),
+                                    v: _degToDisplay(90.0).toStringAsFixed(3),
+                                  ));
                                 });
                               },
                               icon: const Icon(Icons.add, size: 16),
                               label: const Text('Visée'),
                             ),
+                            SegmentedButton<bool>(
+                              showSelectedIcon: false,
+                              style: ButtonStyle(
+                                visualDensity: VisualDensity.compact,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              segments: const [
+                                ButtonSegment(value: false, label: Text('Auto')),
+                                ButtonSegment(value: true, label: Text('Manuel')),
+                              ],
+                              selected: {_manualMode},
+                              onSelectionChanged: (s) =>
+                                  setState(() => _manualMode = s.first),
+                            ),
                           ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Prochaine visée DISTO : Visée ${(_nextAutoFillIdx % _sightings.length) + 1} (remplissage en boucle 1→${_sightings.length})',
+                          style: const TextStyle(
+                              fontSize: 11, color: Colors.cyanAccent),
                         ),
                         const SizedBox(height: 8),
                         ..._sightings.asMap().entries.map((entry) {
                           final idx = entry.key;
                           final r = entry.value;
+                          final isNext = idx == (_nextAutoFillIdx % _sightings.length);
                           return Card(
                             margin: const EdgeInsets.only(bottom: 6),
+                            shape: isNext
+                                ? RoundedRectangleBorder(
+                                    side: const BorderSide(
+                                        color: Colors.cyanAccent, width: 1.5),
+                                    borderRadius: BorderRadius.circular(10),
+                                  )
+                                : null,
                             child: Padding(
                               padding: const EdgeInsets.all(8),
                               child: Column(
@@ -519,7 +741,7 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
                                       Expanded(
                                         child: Text(
                                           r.matchedLabel == null
-                                              ? 'Visée ${idx + 1}'
+                                              ? 'Visée ${idx + 1}${isNext ? " (suivante)" : ""}'
                                               : 'Visée ${idx + 1} → ${r.matchedLabel}',
                                           style: TextStyle(
                                             fontWeight: FontWeight.bold,
@@ -535,7 +757,7 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
                                           padding: const EdgeInsets.symmetric(
                                               horizontal: 10),
                                         ),
-                                        onPressed: () => _measureSighting(r),
+                                        onPressed: () => _measureSighting(idx),
                                         icon: Icon(
                                           r.measured
                                               ? Icons.check_circle
@@ -548,14 +770,50 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
                                       ),
                                     ],
                                   ),
+                                  if (_manualMode) ...[
+                                    const SizedBox(height: 6),
+                                    DropdownButtonFormField<int>(
+                                      isExpanded: true,
+                                      initialValue: points.any((p) =>
+                                              p.observationId.toInt() ==
+                                              r.manualPointId)
+                                          ? r.manualPointId
+                                          : null,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Point de référence connu',
+                                        isDense: true,
+                                      ),
+                                      items: points
+                                          .map((p) => DropdownMenuItem<int>(
+                                                value: p.observationId.toInt(),
+                                                child: Text(
+                                                  '${p.pointNumber}${p.isReferencePoint ? " ★" : ""} (${p.x.toStringAsFixed(2)}, ${p.y.toStringAsFixed(2)})',
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                ),
+                                              ))
+                                          .toList(),
+                                      onChanged: (v) {
+                                        setState(() {
+                                          r.manualPointId = v;
+                                          final pt = points
+                                              .where((p) =>
+                                                  p.observationId.toInt() == v)
+                                              .firstOrNull;
+                                          r.matchedLabel = pt?.pointNumber;
+                                        });
+                                        _saveDraft();
+                                      },
+                                    ),
+                                  ],
                                   const SizedBox(height: 6),
                                   Row(
                                     children: [
                                       Expanded(
                                         child: TextField(
                                           controller: r.hzCtrl,
-                                          decoration: const InputDecoration(
-                                              labelText: 'Hz (°)',
+                                          decoration: InputDecoration(
+                                              labelText: 'Hz ($_angleSym)',
                                               isDense: true),
                                         ),
                                       ),
@@ -563,8 +821,8 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
                                       Expanded(
                                         child: TextField(
                                           controller: r.vCtrl,
-                                          decoration: const InputDecoration(
-                                              labelText: 'V (°)',
+                                          decoration: InputDecoration(
+                                              labelText: 'V ($_angleSym)',
                                               isDense: true),
                                         ),
                                       ),
@@ -586,10 +844,13 @@ class _HelmertResectionDialogState extends State<HelmertResectionDialog>
                         }),
                         const SizedBox(height: 8),
                         FilledButton.icon(
-                          onPressed: _runAutoMatch,
-                          icon: const Icon(Icons.auto_fix_high),
-                          label: const Text(
-                              'Détecter automatiquement les repères & Calculer'),
+                          onPressed: _runFreeStationCalc,
+                          icon: Icon(_manualMode
+                              ? Icons.calculate
+                              : Icons.auto_fix_high),
+                          label: Text(_manualMode
+                              ? 'Calculer Station (Manuel)'
+                              : 'Détecter automatiquement les repères & Calculer'),
                         ),
                         const SizedBox(height: 8),
                         if (_calcError != null)
