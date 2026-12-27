@@ -693,9 +693,10 @@ class LeicaDistoPlugin(
                             }, 150L)
                         }
                     } else if (characteristic.uuid == DISTOCOM_TX_UUID && txt.contains("raiseEvent:")) {
-                        if (txt.contains("@E") || txt.contains("Err")) {
+                        val rejected = txt.contains("!") || txt.contains("@E") || txt.contains("Err")
+                        if (rejected) {
                             dst360Attached = false
-                            emitBleDbg("DST 360 non détecté (raiseEvent refusé: $txt) -> Mode DISTO X4 seul actif.")
+                            emitBleDbg("DST 360 non détecté / Mode P2P refusé ($txt) -> Mode DISTO X4 seul actif.")
                         } else {
                             dst360Attached = true
                             emitBleDbg("Mode P2P confirmé (DST 360 actif).")

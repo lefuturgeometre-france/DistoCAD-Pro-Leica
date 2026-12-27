@@ -575,9 +575,12 @@ class LeicaDistoBridge : public std::enable_shared_from_this<LeicaDistoBridge> {
       }
       EmitTelemetry();
     } else if (source == "DISTOCOM_TX" && text.find("raiseEvent:") != std::string::npos) {
-      if (text.find("@E") != std::string::npos || text.find("Err") != std::string::npos) {
+      const bool rejected = text.find('!') != std::string::npos ||
+                            text.find("@E") != std::string::npos ||
+                            text.find("Err") != std::string::npos;
+      if (rejected) {
         dst360_attached_ = false;
-        EmitBleDbg("DST 360 non détecté (raiseEvent refusé: " + text + ") -> Mode DISTO X4 seul actif.");
+        EmitBleDbg("DST 360 non détecté / Mode P2P refusé (" + text + ") -> Mode DISTO X4 seul actif.");
       } else {
         dst360_attached_ = true;
         EmitBleDbg("Mode P2P confirmé (DST 360 actif).");
