@@ -195,6 +195,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
       code: codeToApply,
       label: '',
       targetHeight: _targetHeight,
+      instrumentInfo: widget.hardware.status.instrumentSummary,
     );
     SettingsService.instance.playMeasurementFeedback();
     if (mounted) {
@@ -255,6 +256,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
         code: '',
         label: '',
         targetHeight: _targetHeight,
+        instrumentInfo: widget.hardware.status.instrumentSummary,
       );
       SettingsService.instance.playMeasurementFeedback();
       _pointCtrl.text = widget.controller.nextPointNumber;

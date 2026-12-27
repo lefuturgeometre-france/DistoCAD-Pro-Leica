@@ -130,6 +130,7 @@ class ProjectZipExporter {
           outputPath: p1,
           stationReport: rep,
           deviceChecks: controller.deviceCheckResults,
+          instrumentInfo: controller.lastInstrumentInfo,
         );
         await addFileIfExists('pdfs/releves/${sSafe}_rapport.pdf', p1);
 
@@ -154,6 +155,7 @@ class ProjectZipExporter {
               rooms.length, (i) => (rooms[i], metrics[i])),
           outputPath: p3,
           deviceChecks: controller.deviceCheckResults,
+          instrumentInfo: controller.lastInstrumentInfo,
         );
         await addFileIfExists('pdfs/releves/${sSafe}_technique.pdf', p3);
 
@@ -164,6 +166,7 @@ class ProjectZipExporter {
           surveyName: s.name,
           report: rep,
           deviceChecks: controller.deviceCheckResults,
+          instrumentInfo: controller.lastInstrumentInfo,
           outputPath: p4,
         );
         await addFileIfExists('pdfs/releves/${sSafe}_ecarts_stations.pdf', p4);
@@ -266,6 +269,7 @@ class ProjectZipExporter {
         outputPath: fullPdfPath,
         deviceChecks: controller.deviceCheckResults,
         logbookEntries: FieldLogbookService.instance.entries,
+        instrumentInfo: controller.lastInstrumentInfo,
       );
       await addFileIfExists(
           'pdfs/${projSafe}_dossier_complet.pdf', fullPdfPath);

@@ -183,6 +183,17 @@ class DistoStatus {
     this.dst360Attached = false,
   });
 
+  /// Human-readable instrument model & serial number extracted from [deviceName].
+  String get instrumentSummary {
+    final name = deviceName.trim().isEmpty ? 'Leica DISTO' : deviceName.trim();
+    final m = RegExp(r'\b(\d{5,})\b').firstMatch(name);
+    final dst = dst360Attached ? ' + DST 360' : '';
+    if (m != null) {
+      return '$name (N° série : ${m.group(1)})$dst';
+    }
+    return '$name$dst';
+  }
+
   DistoStatus copyWith({
     bool? isConnected,
     String? deviceName,

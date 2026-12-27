@@ -133,6 +133,7 @@ class _StationReportDialogState extends State<StationReportDialog> {
           'Relevé',
       report: rep,
       deviceChecks: widget.controller.deviceCheckResults,
+      instrumentInfo: widget.controller.lastInstrumentInfo,
       outputPath: tmpPath,
     );
     final bytes = await File(tmpPath).readAsBytes();

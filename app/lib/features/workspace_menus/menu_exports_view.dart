@@ -152,6 +152,7 @@ class _MenuExportsViewState extends State<MenuExportsView> {
         outputPath: tmpPath,
         stationReport: rep,
         deviceChecks: widget.controller.deviceCheckResults,
+        instrumentInfo: widget.controller.lastInstrumentInfo,
       ),
     );
     if (saved != null && mounted) {
@@ -246,7 +247,7 @@ class _MenuExportsViewState extends State<MenuExportsView> {
         roomsWithMetrics: pairs,
         outputPath: tmpPath,
         deviceChecks: widget.controller.deviceCheckResults,
-        logbookEntries: FieldLogbookService.instance.entries,
+        instrumentInfo: widget.controller.lastInstrumentInfo,
       ),
     );
     if (saved != null && mounted) {
@@ -314,6 +315,7 @@ class _MenuExportsViewState extends State<MenuExportsView> {
         outputPath: tmpPath,
         deviceChecks: widget.controller.deviceCheckResults,
         logbookEntries: FieldLogbookService.instance.entries,
+        instrumentInfo: widget.controller.lastInstrumentInfo,
       ),
     );
     if (saved != null && mounted) {

@@ -201,6 +201,7 @@ class PdfReportGenerator {
     required String outputPath,
     StationDeviationReportDto? stationReport,
     List<DeviceCheckEntry> deviceChecks = const [],
+    String instrumentInfo = '',
   }) async {
     final theme = await _loadUnicodeTheme();
     final doc = pw.Document(theme: theme);
@@ -266,7 +267,8 @@ class PdfReportGenerator {
           pw.Text(
             'Client : ${project.clientName.isEmpty ? "—" : project.clientName}   |   '
             'Adresse : ${project.address.isEmpty ? "—" : project.address}   |   '
-            'Réf. : ${project.referenceCode.isEmpty ? "—" : project.referenceCode}',
+            'Réf. : ${project.referenceCode.isEmpty ? "—" : project.referenceCode}'
+            '${instrumentInfo.isNotEmpty ? "   |   Appareil : $instrumentInfo" : ""}',
             style: const pw.TextStyle(fontSize: 10),
           ),
           if (project.notes.isNotEmpty)
@@ -498,6 +500,7 @@ class PdfReportGenerator {
     required StationDeviationReportDto report,
     List<DeviceCheckEntry> deviceChecks = const [],
     required String outputPath,
+    String instrumentInfo = '',
   }) async {
     final theme = await _loadUnicodeTheme();
     final doc = pw.Document(theme: theme);
@@ -511,7 +514,8 @@ class PdfReportGenerator {
             style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold),
           ),
           pw.SizedBox(height: 4),
-          pw.Text('Projet : $projectName  |  Relevé : $surveyName',
+          pw.Text(
+              'Projet : $projectName  |  Relevé : $surveyName${instrumentInfo.isNotEmpty ? "  |  Appareil : $instrumentInfo" : ""}',
               style: const pw.TextStyle(fontSize: 10)),
           pw.Text(
             'Statut global : ${report.globalStatus}  |  RMS XY : ${report.globalRmsXyMm.toStringAsFixed(2)} mm  |  RMS Z : ${report.globalRmsZMm.toStringAsFixed(2)} mm  |  Max dXY : ${report.globalMaxDxyMm.toStringAsFixed(2)} mm',
@@ -980,7 +984,7 @@ class PdfReportGenerator {
     required List<(SmartRoomModel, RoomMetricsDto)> roomsWithMetrics,
     required String outputPath,
     List<DeviceCheckEntry> deviceChecks = const [],
-    List<FieldLogEntry> logbookEntries = const [],
+    String instrumentInfo = '',
   }) async {
     final theme = await _loadUnicodeTheme();
     final doc = pw.Document(theme: theme);
@@ -1086,6 +1090,7 @@ class PdfReportGenerator {
     required String outputPath,
     List<DeviceCheckEntry> deviceChecks = const [],
     List<FieldLogEntry> logbookEntries = const [],
+    String instrumentInfo = '',
   }) async {
     final theme = await _loadUnicodeTheme();
     final doc = pw.Document(theme: theme);
@@ -1121,6 +1126,8 @@ class PdfReportGenerator {
             pw.Text('Client : ${project.clientName.isEmpty ? "-" : project.clientName}'),
             pw.Text('Adresse : ${project.address.isEmpty ? "-" : project.address}'),
             pw.Text('Référence : ${project.referenceCode.isEmpty ? "-" : project.referenceCode}'),
+            if (instrumentInfo.isNotEmpty)
+              pw.Text('Appareil : $instrumentInfo'),
             pw.Text('Date : ${DateTime.now().toIso8601String().substring(0, 10)}'),
             pw.SizedBox(height: 20),
             pw.Text('SOMMAIRE',

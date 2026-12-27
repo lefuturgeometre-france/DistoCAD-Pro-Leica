@@ -134,7 +134,24 @@ class TopoProjectController extends ChangeNotifier {
   String _nextPointNumber = 'P1';
   String _mode = 'plan';
   String? _lastUsedCode;
+  String _lastInstrumentInfo = '';
   List<DeviceCheckEntry> _deviceCheckResults = [];
+
+  String get lastInstrumentInfo => _lastInstrumentInfo;
+
+  Future<void> setLastInstrumentInfo(String info) async {
+    final trimmed = info.trim();
+    if (trimmed.isEmpty || trimmed == _lastInstrumentInfo) return;
+    _lastInstrumentInfo = trimmed;
+    final pid = _activeProject?.id;
+    if (pid != null && _appSupportPath.isNotEmpty) {
+      try {
+        await File(
+          '$_appSupportPath${Platform.pathSeparator}instrument_info_$pid.txt',
+        ).writeAsString(trimmed);
+      } catch (_) {}
+    }
+  }
 
   List<DeviceCheckEntry> get deviceCheckResults => _deviceCheckResults;
 
@@ -630,6 +647,17 @@ class TopoProjectController extends ChangeNotifier {
   Future<void> openProject(ProjectDto project) async {
     _activeProject = project;
     await FieldLogbookService.instance.loadProject(project.id);
+    _lastInstrumentInfo = '';
+    if (_appSupportPath.isNotEmpty) {
+      try {
+        final f = File(
+          '$_appSupportPath${Platform.pathSeparator}instrument_info_${project.id}.txt',
+        );
+        if (await f.exists()) {
+          _lastInstrumentInfo = (await f.readAsString()).trim();
+        }
+      } catch (_) {}
+    }
     _activeProfileId =
         (await rust_api.getProjectCodingProfile(projectId: project.id)).toInt();
     await _refreshProjectHub();
@@ -939,6 +967,7 @@ class TopoProjectController extends ChangeNotifier {
     required String code,
     required String label,
     required double targetHeight,
+    String? instrumentInfo,
   }) async {
     final project = _activeProject;
     final survey = _activeSurvey;
@@ -1007,6 +1036,12 @@ class TopoProjectController extends ChangeNotifier {
 
     _selectedPointId = currentObsId;
     await _refreshSurveyWorkspace();
+    if (instrumentInfo != null && instrumentInfo.trim().isNotEmpty) {
+      await setLastInstrumentInfo(instrumentInfo);
+    }
+    final instLabel = (instrumentInfo != null && instrumentInfo.trim().isNotEmpty)
+        ? instrumentInfo.trim()
+        : _lastInstrumentInfo;
     final savedPt =
         _points.firstWhere((p) => p.observationId.toInt() == currentObsId);
     FieldLogbookService.instance.logAction(
@@ -1014,7 +1049,7 @@ class TopoProjectController extends ChangeNotifier {
       category: 'MESURE',
       summary: 'Point ${savedPt.pointNumber}${savedPt.code.isNotEmpty ? " [${savedPt.code}]" : ""}',
       details:
-          'St=${station.name} | Hz=${measurement.hzDeg.toStringAsFixed(3)}° V=${measurement.vDeg.toStringAsFixed(3)}° Di=${measurement.slopeDistM.toStringAsFixed(4)}m ht=${targetHeight.toStringAsFixed(2)}m | X=${savedPt.x.toStringAsFixed(3)} Y=${savedPt.y.toStringAsFixed(3)} Z=${savedPt.z.toStringAsFixed(3)}',
+          '${instLabel.isNotEmpty ? "Appareil=$instLabel | " : ""}St=${station.name} | Hz=${measurement.hzDeg.toStringAsFixed(3)}° V=${measurement.vDeg.toStringAsFixed(3)}° Di=${measurement.slopeDistM.toStringAsFixed(4)}m ht=${targetHeight.toStringAsFixed(2)}m | X=${savedPt.x.toStringAsFixed(3)} Y=${savedPt.y.toStringAsFixed(3)} Z=${savedPt.z.toStringAsFixed(3)}',
     );
     return savedPt;
   }
