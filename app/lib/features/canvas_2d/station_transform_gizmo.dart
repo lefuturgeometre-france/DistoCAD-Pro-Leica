@@ -69,12 +69,17 @@ class _StationTransformGizmoState extends State<StationTransformGizmo> {
                 while (delta < -math.pi) {
                   delta += 2 * math.pi;
                 }
-                // Screen Y is down, world Y is up -> negate angle delta
-                widget.onRotateDelta(-delta);
+                // Screen Y is down, world Y is up, G0 is clockwise from North:
+                // dragging clockwise gives delta > 0, which increases G0 clockwise.
+                widget.onRotateDelta(delta);
               }
               _lastRingAngle = ang;
             },
             onPanEnd: (_) {
+              _lastRingAngle = null;
+              widget.onRotateEnd();
+            },
+            onPanCancel: () {
               _lastRingAngle = null;
               widget.onRotateEnd();
             },
@@ -83,7 +88,7 @@ class _StationTransformGizmoState extends State<StationTransformGizmo> {
               painter: _GizmoRingPainter(
                 outerRadius: _outerRadius,
                 centerRadius: _centerRadius,
-                rotationRad: -widget.previewRotationRad,
+                rotationRad: widget.previewRotationRad,
               ),
             ),
           ),
@@ -122,6 +127,7 @@ class _StationTransformGizmoState extends State<StationTransformGizmo> {
           GestureDetector(
             onPanUpdate: (details) => widget.onTranslateDelta(details.delta),
             onPanEnd: (_) => widget.onTranslateEnd(),
+            onPanCancel: () => widget.onTranslateEnd(),
             child: Container(
               width: _centerRadius * 2,
               height: _centerRadius * 2,
